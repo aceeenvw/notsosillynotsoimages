@@ -2573,7 +2573,7 @@ button.iig-regenerate-btn {
     opacity: 0.7;
 }
 
-.iig-novel-description:placeholder-shown {
+.iig-novel-slot-tools :is(.iig-novel-description, .iig-novel-hair):placeholder-shown {
     text-align: center;
     font-size: 0.85em;
 }
@@ -2763,6 +2763,24 @@ button.iig-regenerate-btn {
     background: color-mix(in srgb, var(--iig-packs-accent) 14%, transparent);
     opacity: 1;
 }
+.popup:has(.iig-entry-confirm) { width: min(24rem, calc(100dvw - 2em)); }
+.iig-entry-confirm { margin: 0; overflow-wrap: anywhere; }
+.popup:has(.iig-entry-confirm) .popup-controls { flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; }
+@media (pointer: coarse) {
+    .popup:has(.iig-entry-confirm) .popup-controls .menu_button { flex: 1 1 8rem; min-height: 44px; }
+}
+.iig-novel-hair-hint { font-size: .8em; line-height: 1.35; opacity: .75; }
+.iig-novel-text-fields { display: grid; gap: 11px; min-width: 0; }
+.iig-novel-text-fields > label { display: grid; gap: 6px; min-width: 0; }
+.iig-novel-editor .iig-novel-text-fields textarea.text_pole { min-height: calc(3 * 1.45em + 18px); }
+@media (min-width: 56rem) {
+    .popup:has(.iig-description-library.is-editing) { width: min(60rem, calc(100dvw - 1em)); }
+    .iig-description-library .iig-novel-editor { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 18px; align-items: start; }
+    .iig-description-library .iig-novel-editor > :is(.iig-novel-editor-head, .iig-novel-editor-actions) { grid-column: 1 / -1; }
+    .iig-description-library .iig-novel-editor > :is(.iig-appearance-panel, label) { grid-column: 1; }
+    .iig-description-library .iig-novel-text-fields { grid-column: 2; grid-row: 2 / span 3; position: sticky; top: 0; }
+    .iig-description-library .iig-novel-editor .iig-novel-text-fields textarea.text_pole { min-height: calc(6 * 1.45em + 18px); }
+}
 .iig-entry-tile > .iig-entry-active { justify-self: start; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--iig-packs-accent) 12%, transparent); }
 .iig-prompt-library .iig-entry-preview { border-top: 1px solid var(--iig-packs-border); padding-top: 5px; }
 @media (min-width: 42rem) {
@@ -2939,7 +2957,7 @@ button.iig-regenerate-btn {
         padding: 8px 6px;
     }
 
-    .iig-novel-description:placeholder-shown { font-size: 0.8em; }
+    .iig-novel-slot-tools :is(.iig-novel-description, .iig-novel-hair):placeholder-shown { font-size: 0.8em; }
 
     .iig-ref-name {
         font-size: 0.8em;

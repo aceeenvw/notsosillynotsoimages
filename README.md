@@ -27,6 +27,15 @@ Select **NovelAI**, enter your persistent NovelAI API token, and choose **V5 Ful
 
 **Character Descriptions** uses the same names, aliases, and scopes as photo references. In the **Description library**, write a description or use **Appearance tags** to draft one from a portrait, character card, user persona, or lorebook entry. Review the tags before saving. Matched characters are sent as separate text captions.
 
+**Default hairstyle** holds how a person usually wears their hair, such as `hair down, side part`. Keep hair color, length and texture (such as `wavy hair`) in **Appearance**. The `{{ace_hair}}` macro lists these defaults for your image prompt.
+
+An image instruction can list the people in the shot in an optional `cast` field. Each person gets their own NovelAI caption, filled in this order: appearance, hairstyle, then that person's `tags` (pose, expression, outfit). The order of `cast` sets the order of the captions. When a person's `hair` is set, it replaces their default hairstyle for that image. Only the people listed in `cast` are sent, and **Always send** is skipped. Other providers receive the cast appended to the prompt as one line.
+
+```json
+{"prompt":"1girl, 1boy, cowboy shot, standing under umbrella, snowy forest, blue hour",
+ "cast":[{"name":"Mira","tags":"looking up, black coat","hair":"low ponytail"},{"name":"Ace","tags":"holding umbrella, black long coat"}]}
+```
+
 In **Prompt Library**, save styles and negative prompts separately. Pick any combination, such as a watercolor style with a negative prompt that discourages lettering. Either selection can be turned off on its own.
 
 **Require free Opus eligibility** is on by default. Each request checks your subscription before generating one normal-size image (23 steps, or 14 for Medium). V5 also requires remaining regular or already-activated extra usage. This is a preflight check, not a provider-side spending limit. Turning it off allows generation that may cost Anlas.

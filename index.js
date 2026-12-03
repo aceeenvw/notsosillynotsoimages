@@ -184,10 +184,10 @@ async function showIigInput(title, text, value) {
     return result === '' ? '' : result ? String(result) : null;
 }
 
-async function showIigConfirm(title, text) {
+async function showIigConfirm(title, text, options = {}) {
     const ctx = getContext();
     if (_iigDisposed) return false;
-    const result = await showIigPopup(new ctx.Popup(`<h3>${title}</h3>${text}`, ctx.POPUP_TYPE.CONFIRM, ''));
+    const result = await showIigPopup(new ctx.Popup(`<h3>${title}</h3>${text}`, ctx.POPUP_TYPE.CONFIRM, '', options));
     return result === ctx.POPUP_RESULT.AFFIRMATIVE;
 }
 
@@ -2956,7 +2956,7 @@ function buildPromptModelMessages(messageId, narrative, capture, corrective = ''
     const outputRule = [
         snapshot,
         history ? `[Recent illustration history]\n${history}` : '',
-        '[Output only the image HTML using this structure for each requested image: <img data-iig-instruction=\'{"prompt":"detailed visual prompt"}\' src="[IMG:GEN]">. Follow the image count requested in the image instructions. Additional supported instruction fields and image wrappers may be included. If bookkeeping footers are requested, put exactly one matching footer immediately after each corresponding image wrapper. For a selected-image rewrite, return only the one requested image tag without footers. No narrative, markdown fences, or commentary.]',
+        '[Output only the image HTML using this structure for each requested image: <img data-iig-instruction=\'{"prompt":"detailed visual prompt"}\' src="[IMG:GEN]">. Follow the image count requested in the image instructions. Additional supported instruction fields, such as a "cast" list of per-person {"name","tags","hair"} objects, and image wrappers may be included. If bookkeeping footers are requested, put exactly one matching footer immediately after each corresponding image wrapper. For a selected-image rewrite, return only the one requested image tag without footers. No narrative, markdown fences, or commentary.]',
         corrective,
     ].filter(Boolean).join('\n');
     if (guidance) {
@@ -3775,6 +3775,7 @@ async function rerollSelectedMessageImage(imgElement, resolvedSource = null) {
         wrapper.after(placeholder);
         if (focusProgress) placeholder.querySelector('.iig-stop-btn')?.focus({ preventScroll: true });
         const dataUrl = await generateImageWithRetry(data.prompt, data.style || '', setStatus, {
+            cast: data.cast,
             aspectRatio: data.aspect_ratio || data.aspectRatio || null,
             imageSize: data.image_size || data.imageSize || null,
             quality: data.quality || null, preset: data.preset || null, signal: controller.signal,
@@ -6420,10 +6421,17 @@ async function generateDirectNovel(prompt, style, options, settings) {
     const endpoint = getEffectiveEndpoint(settings);
     const refs = getActiveRefs();
     const people = [refs.charRef, refs.userRef, ...refs.npcReferences.slice(0, 4)];
-    const descriptions = people.filter((ref, i) => ref?.novelDescription?.trim() && (
-        (i === 0 && settings.charRefAlways) || (i === 1 && settings.userRefAlways) ||
-        refMatchesPrompt(ref, prompt, i === 0 ? getStCharName() : i === 1 ? getStUserName() : '')
-    )).map(ref => ref.novelDescription.trim().slice(0, 2000));
+    const fallbackName = i => i === 0 ? getStCharName() : i === 1 ? getStUserName() : '';
+    const look = (ref, hair) => [ref?.novelDescription?.trim().slice(0, 2000), (hair ?? ref?.novelHair)?.trim().slice(0, 200)];
+    const descriptions = options.cast?.length
+        ? options.cast.map(person => {
+            const ref = people.find((candidate, i) => refMatchesPrompt(candidate, person.name, fallbackName(i)));
+            return [...look(ref, person.hair || null), person.tags].filter(Boolean).join(', ');
+        }).filter(Boolean)
+        : people.filter((ref, i) => ref?.novelDescription?.trim() && (
+            (i === 0 && settings.charRefAlways) || (i === 1 && settings.userRefAlways) ||
+            refMatchesPrompt(ref, prompt, fallbackName(i))
+        )).map(ref => look(ref).filter(Boolean).join(', '));
     const activeStyle = settings.novelLibrary?.find(item => item.kind === 'style' && item.id === settings.novelStyle);
     const scene = [activeStyle?.text, style, prompt].filter(Boolean).join(', ');
     const model = directNovelModel(settings.novelModel);
@@ -6586,12 +6594,18 @@ function parseRelaxedInstructionObject(payload) {
     if (matches.length === 0) return null;
 
     const result = {};
+    const castKey = /(["'])cast\1\s*:\s*\[/.exec(normalized);
+    if (castKey) {
+        const list = normalized.slice(castKey.index + castKey[0].length - 1, normalized.lastIndexOf(']') + 1);
+        try { result.cast = JSON.parse(list); } catch { /* Keep the scene prompt without the cast. */ }
+    }
     for (let i = 0; i < matches.length; i++) {
         const match = matches[i];
         const key = match[2];
         const valueQuote = match[3];
         const valueStart = match.index + match[0].length;
-        const nextKeyIndex = i + 1 < matches.length ? matches[i + 1].index : normalized.lastIndexOf('}');
+        let nextKeyIndex = i + 1 < matches.length ? matches[i + 1].index : normalized.lastIndexOf('}');
+        if (castKey && castKey.index > valueStart && (nextKeyIndex === -1 || castKey.index < nextKeyIndex)) nextKeyIndex = castKey.index;
         const rawValue = normalized.substring(
             valueStart,
             nextKeyIndex === -1 ? normalized.length : nextKeyIndex
@@ -6625,11 +6639,27 @@ function sanitizeForSingleQuotedAttribute(text) {
         .replace(/>/g, '&gt;');
 }
 
+/** Per-person NovelAI captions from an instruction; NovelAI accepts at most six. */
+function normalizeCast(value) {
+    if (!Array.isArray(value)) return [];
+    const text = (field, max) => typeof field === 'string' ? field.trim().slice(0, max) : '';
+    return value.map(person => person && typeof person === 'object' ? {
+        name: text(person.name, 80), tags: text(person.tags, 1000), hair: text(person.hair, 200),
+    } : null).filter(person => person?.name).slice(0, 6).map(({ name, tags, hair }) => ({ name, tags, ...(hair && { hair }) }));
+}
+
+/** Inline cast for providers without per-person captions. */
+function flattenCastPrompt(prompt, cast) {
+    const people = cast.map(person => `${person.name}: ${[person.hair, person.tags].filter(Boolean).join(', ')}`);
+    return [prompt, ...people].filter(Boolean).join('; ');
+}
+
 /** Build a minimal instruction-data object from a parsed tag. */
 function buildInstructionData(tag) {
     const data = {};
     if (tag.style) data.style = tag.style;
     if (tag.prompt) data.prompt = tag.prompt;
+    if (tag.cast?.length) data.cast = tag.cast;
     if (tag.aspectRatio) data.aspect_ratio = tag.aspectRatio;
     if (tag.preset) data.preset = tag.preset;
     if (tag.imageSize) data.image_size = tag.imageSize;
@@ -7124,9 +7154,12 @@ async function generateImageWithRetry(prompt, style, onStatusUpdate, options = {
         }
     }
 
+    const cast = normalizeCast(options.cast);
+    delete options.cast;
     if (settings.apiType === 'novelai') {
-        return generateDirectNovel(prompt, style, { ...novelJob, signal: options.signal }, settings);
+        return generateDirectNovel(prompt, style, { ...novelJob, signal: options.signal, cast }, settings);
     }
+    prompt = flattenCastPrompt(prompt, cast);
 
     // Ref gating by apiType: naistera = model + toggle; gemini = toggle; openai = always.
     let referenceImages = [];
@@ -7330,6 +7363,7 @@ async function parseImageTags(text, options = {}) {
                 mediaType: 'image',
                 style: data.style || '',
                 prompt: data.prompt || '',
+                cast: normalizeCast(data.cast),
                 aspectRatio: data.aspect_ratio || data.aspectRatio || null,
                 preset: data.preset || null,
                 imageSize: data.image_size || data.imageSize || null,
@@ -7398,6 +7432,7 @@ async function parseImageTags(text, options = {}) {
                 mediaType: 'image',
                 style: data.style || '',
                 prompt: data.prompt || '',
+                cast: normalizeCast(data.cast),
                 aspectRatio: data.aspect_ratio || data.aspectRatio || null,
                 preset: data.preset || null,
                 imageSize: data.image_size || data.imageSize || null,
@@ -7862,6 +7897,7 @@ async function regenerateSingleImage(imgElement, preparedSource = null) {
             data.style || '',
             setStatus,
             {
+                cast: data.cast,
                 aspectRatio: data.aspect_ratio || data.aspectRatio || null,
                 imageSize: data.image_size || data.imageSize || null,
                 quality: data.quality || null,
@@ -7941,6 +7977,7 @@ async function regenerateSingleImage(imgElement, preparedSource = null) {
         if (_iigDisposed || !isMessageImageScopeCurrent(context, message, messageId, requestScope)) return;
 
         sessionErrorCount++;
+        window.dispatchEvent(new Event('iig:image-generation-failed'));
         updateSessionStats();
         toastr.error(sanitizeForHtml(iigT(preparedSource ? 'iig_generationFailed' : 'iig_regenerationFailed', { error: iigErrorText(error) })), sanitizeForHtml(iigT('iig_title')), { escapeHtml: false });
         maybeSuggestFix(error);
@@ -8477,8 +8514,10 @@ function renderRefSlots() {
     const setThumb = (slot, ref) => {
         const description = slot?.querySelector('.iig-novel-description');
         if (description) description.value = ref?.novelDescription || '';
+        const hair = slot?.querySelector('.iig-novel-hair');
+        if (hair) hair.value = ref?.novelHair || '';
         const clear = slot?.querySelector('.iig-clear-description');
-        if (clear) clear.disabled = !(ref?.name || ref?.novelDescription);
+        if (clear) clear.disabled = !(ref?.name || ref?.novelDescription || ref?.novelHair);
         if (getSettings().apiType === 'novelai') return;
         clearPackedRefSlotAppearance(slot);
         const thumb = slot?.querySelector('.iig-ref-thumb');
@@ -8563,7 +8602,7 @@ const IIG_UI_I18N = {
         tagsChoose: 'Choose portrait', tagsPortraitIncluded: 'Portrait included', tagsCard: 'Character card', tagsPersona: 'User persona', tagsMissingSource: 'No description available for this source.',
         tagsTitle: 'Appearance tags', tagsLore: 'Use lorebook', tagsBook: 'Choose lorebook', tagsEntry: 'Choose entry', tagsFind: 'Search entries', tagsNoEntries: 'No matching entries', tagsBookFailed: 'Could not open lorebook.', tagsChat: 'Chat Completion profile', tagsWho: 'Character & appearance changes', tagsOptional: 'Optional', tagsAmbiguous: 'Which character? Enter a name or alias and analyze again.', tagsUnmatched: 'Lore match unclear · used portrait only', tagsReading: 'Analyzing appearance…', tagsReadFailed: 'Analysis failed. Check the selected profile.', tagsNoTraits: 'No appearance details found for this character.',
         tagsTokens: 'Max output tokens',
-        tagsNoProfile: 'Choose a vision-capable Chat Completion profile', tagsInstruction: 'Analysis instruction', tagsReset: 'Restore default', tagsAnalyze: 'Analyze', tagsDraft: 'Suggested tags', tagsUse: 'Use these tags', tagsBadFile: 'Choose a JPEG, PNG or WebP up to 12 MiB.', tagsInvalid: 'Expected one short line of comma-separated tags. Try again or edit the instruction.',
+        tagsNoProfile: 'Choose a vision-capable Chat Completion profile', tagsInstruction: 'Analysis instruction', tagsReset: 'Restore default', tagsAnalyze: 'Analyze', tagsDraft: 'Suggested appearance', tagsDraftHair: 'Suggested hairstyle', tagsUse: 'Use these tags', tagsBadFile: 'Choose a JPEG, PNG or WebP up to 12 MiB.', tagsInvalid: 'Expected one short line of comma-separated tags. Try again or edit the instruction.',
         descriptionSearch: 'Search by name or note',
         novelSearch: 'Search by name', novelEdit: 'Edit entry', novelEmpty: 'No entries yet', novelNoMatch: 'No matching entries', novelDeactivate: 'Deactivate', novelActive: 'Active', novelCancel: 'Cancel',
         novelMediumHint: 'Medium uses a fixed negative prompt. Your library selection stays saved.', novelUsageBlocked: 'V5 Opus allowance is empty or could not be verified. No image requested.',
@@ -8572,7 +8611,8 @@ const IIG_UI_I18N = {
         novelResolution: 'Resolution', novelNormal: 'Normal', novelLarge: 'Large (uses Anlas)',
         novelRotateRatio: 'Rotate aspect ratio',
         novelProtect: 'Require free Opus eligibility', novelPeople: 'Character Descriptions', novelAppearance: 'Appearance',
-        novelLibrary: 'Description library', novelStyles: 'Style library', novelNew: 'New entry', novelApply: 'Use entry', novelSave: 'Save entry', novelDelete: 'Delete entry', novelName: 'Entry name', novelNote: 'Note', novelText: 'Text', novelOff: 'No active style', novelClearSlot: 'Clear slot',
+        novelHair: 'Default hairstyle', novelHairExample: 'e.g. hair down, side part', novelHairHint: 'Used unless the scene sets another hairstyle. Keep hair color, length and texture in Appearance.',
+        novelLibrary: 'Description library', novelStyles: 'Style library', novelNew: 'New entry', novelApply: 'Use entry', novelSave: 'Save entry', novelDelete: 'Delete entry', novelDeleteConfirm: 'Delete "{name}"? This can’t be undone.', novelDuplicate: 'Duplicate entry', novelCopyName: '{name} copy', novelName: 'Entry name', novelNote: 'Note', novelText: 'Text', novelOff: 'No active style', novelClearSlot: 'Clear slot',
         novelQueued: 'Queued · {ahead} ahead', novelQueueFull: 'Image queue is full. Retry when a slot opens.', novelBlocked: 'Free Opus eligibility could not be verified. No image requested.', novelNoImage: 'NovelAI returned no PNG image.',
         alwaysChar: 'Always send Char',
         alwaysUser: 'Always send User',
@@ -8757,7 +8797,7 @@ const IIG_UI_I18N = {
         tagsChoose: 'Выбрать портрет', tagsPortraitIncluded: 'Портрет добавлен', tagsCard: 'Карточка персонажа', tagsPersona: 'Персона пользователя', tagsMissingSource: 'Для этого источника нет описания.',
         tagsTitle: 'Теги внешности', tagsLore: 'Использовать лорбук', tagsBook: 'Выберите лорбук', tagsEntry: 'Выберите запись', tagsFind: 'Поиск записей', tagsNoEntries: 'Нет подходящих записей', tagsBookFailed: 'Не удалось открыть лорбук.', tagsChat: 'Профиль Chat Completion', tagsWho: 'Персонаж и изменения внешности', tagsOptional: 'Необязательно', tagsAmbiguous: 'Какого персонажа описать? Введите имя или псевдоним и повторите анализ.', tagsUnmatched: 'Совпадение неясно · использован только портрет', tagsReading: 'Анализ внешности…', tagsReadFailed: 'Ошибка анализа. Проверьте выбранный профиль.', tagsNoTraits: 'Описание внешности персонажа не найдено.',
         tagsTokens: 'Лимит выходных токенов',
-        tagsNoProfile: 'Выберите профиль Chat Completion с поддержкой изображений', tagsInstruction: 'Инструкция для анализа', tagsReset: 'Восстановить по умолчанию', tagsAnalyze: 'Анализировать', tagsDraft: 'Предложенные теги', tagsUse: 'Использовать теги', tagsBadFile: 'Выберите JPEG, PNG или WebP размером до 12 МиБ.', tagsInvalid: 'Нужна короткая строка тегов через запятую. Повторите запрос или измените инструкцию.',
+        tagsNoProfile: 'Выберите профиль Chat Completion с поддержкой изображений', tagsInstruction: 'Инструкция для анализа', tagsReset: 'Восстановить по умолчанию', tagsAnalyze: 'Анализировать', tagsDraft: 'Предложенная внешность', tagsDraftHair: 'Предложенная причёска', tagsUse: 'Использовать теги', tagsBadFile: 'Выберите JPEG, PNG или WebP размером до 12 МиБ.', tagsInvalid: 'Нужна короткая строка тегов через запятую. Повторите запрос или измените инструкцию.',
         descriptionSearch: 'Поиск по названию или заметке',
         novelSearch: 'Поиск по названию', novelEdit: 'Редактировать запись', novelEmpty: 'Пока нет записей', novelNoMatch: 'Ничего не найдено', novelDeactivate: 'Отключить', novelActive: 'Активно', novelCancel: 'Отмена',
         novelMediumHint: 'В режиме Medium негативный промпт фиксирован. Ваш выбор в библиотеке сохранён.', novelUsageBlocked: 'Лимит Opus для V5 исчерпан или не подтверждён. Запрос изображения не отправлен.',
@@ -8766,7 +8806,8 @@ const IIG_UI_I18N = {
         novelResolution: 'Разрешение', novelNormal: 'Обычное', novelLarge: 'Большое (расходует Anlas)',
         novelRotateRatio: 'Чередовать соотношения сторон',
         novelProtect: 'Только бесплатные генерации Opus', novelPeople: 'Описания персонажей', novelAppearance: 'Внешность',
-        novelLibrary: 'Библиотека описаний', novelStyles: 'Библиотека стилей', novelNew: 'Новая запись', novelApply: 'Применить', novelSave: 'Сохранить запись', novelDelete: 'Удалить запись', novelName: 'Название', novelNote: 'Заметка', novelText: 'Текст', novelOff: 'Без стиля', novelClearSlot: 'Очистить слот',
+        novelHair: 'Обычная причёска', novelHairExample: 'например, hair down, side part', novelHairHint: 'Используется, если в сцене не задана другая причёска. Цвет, длину и текстуру волос указывайте во «Внешности».',
+        novelLibrary: 'Библиотека описаний', novelStyles: 'Библиотека стилей', novelNew: 'Новая запись', novelApply: 'Применить', novelSave: 'Сохранить запись', novelDelete: 'Удалить запись', novelDeleteConfirm: 'Удалить «{name}»? Это действие нельзя отменить.', novelDuplicate: 'Дублировать запись', novelCopyName: '{name} (копия)', novelName: 'Название', novelNote: 'Заметка', novelText: 'Текст', novelOff: 'Без стиля', novelClearSlot: 'Очистить слот',
         novelQueued: 'В очереди · впереди: {ahead}', novelQueueFull: 'Очередь изображений заполнена. Повторите, когда освободится место.', novelBlocked: 'Бесплатная генерация Opus не подтверждена. Запрос изображения не отправлен.', novelNoImage: 'NovelAI не вернул изображение PNG.',
         alwaysChar: 'Всегда отправлять персонажа',
         alwaysUser: 'Всегда отправлять пользователя',
@@ -11535,7 +11576,9 @@ function libraryShortcutChord(event) {
 
 const APPEARANCE_INSTRUCTION = `Describe one person's consistent physical appearance for reuse across scenes. Write one English line of comma-separated Danbooru tags. Use short concrete phrases for distinctive details that tags cannot capture. Select visible features that would help reproduce the same person in another drawing. Omit uncertain or hidden details. Exclude expression, pose, wardrobe, camera, lighting and setting.
 
-Aim for 12–20 tags when the image supports them. Use fewer for a limited view. Give each tag a distinct purpose. Use numeric NovelAI weight::tags:: emphasis on one or two defining groups. If a specific alternative would misrepresent a defining feature, end with a short -2::tags:: group. Return only the tag line.`;
+Aim for 12–20 tags when the image supports them. Use fewer for a limited view. Give each tag a distinct purpose. Use numeric NovelAI weight::tags:: emphasis on one or two defining groups. If a specific alternative would misrepresent a defining feature, end with a short -2::tags:: group.
+
+Keep hair color, length and texture in the main tags. Put how the hair is worn (hair down, ponytail, braid, bun, bangs style) after a final " || " as 1–4 tags. Return only the tag line.`;
 
 function appearanceIdentity(ctx, kind) {
     if (kind === 'persona') {
@@ -11676,6 +11719,8 @@ function makeAppearancePanel(ctx, settings, apply) {
     panel.append(status);
     const draft = control(body, 'Draft', 'textarea');
     draft.rows = 3; draft.maxLength = 2000;
+    const draftHair = control(body, 'DraftHair', 'textarea');
+    draftHair.rows = 1; draftHair.maxLength = 200;
     const use = packIconButton('iig-appearance-primary', 'fa-check', t('Use')); body.append(use);
     let request;
     let analyzingPortrait = false;
@@ -11705,7 +11750,7 @@ function makeAppearancePanel(ctx, settings, apply) {
         cancel.hidden = !request;
     };
     function clearDraft() {
-        draft.value = ''; draft.parentElement.hidden = use.hidden = true; status.textContent = '';
+        draft.value = draftHair.value = ''; draft.parentElement.hidden = draftHair.parentElement.hidden = use.hidden = true; status.textContent = '';
     }
     function stop() {
         request?.abort(); request = null;
@@ -11772,7 +11817,11 @@ function makeAppearancePanel(ctx, settings, apply) {
             const unmatched = entry && image && result?.startsWith('[PORTRAIT]');
             if (unmatched) result = result.slice(10).trim();
             if (!result || result.length > draft.maxLength || (!entry && !identity && !result.includes(',')) || /[\r\n<>`]/.test(result)) { status.textContent = t('Invalid'); return; }
-            draft.value = result; draft.parentElement.hidden = use.hidden = false; status.textContent = unmatched ? t('Unmatched') : ''; draft.focus();
+            const [look, ...hairstyle] = result.split('||');
+            if (!look.trim()) { status.textContent = t('Invalid'); return; }
+            draft.value = look.trim().replace(/,$/, '');
+            draftHair.value = hairstyle.join(', ').trim().replace(/^,\s*|,$/g, '').slice(0, draftHair.maxLength);
+            draft.parentElement.hidden = draftHair.parentElement.hidden = use.hidden = false; status.textContent = unmatched ? t('Unmatched') : ''; draft.focus();
         } catch { if (current()) status.textContent = t('ReadFailed'); }
         finally {
             clearTimeout(timeout); _iigLifetime.signal.removeEventListener('abort', dispose);
@@ -11788,12 +11837,14 @@ function makeAppearancePanel(ctx, settings, apply) {
         book.replaceChildren(); entries.replaceChildren(); preview.textContent = search.value = '';
         advanced.open = false; file.value = subject.value = ''; stop();
     }
-    use.onclick = () => { if (draft.value.trim()) { apply(draft.value.trim()); clear(); } };
+    use.onclick = () => {
+        if (draft.value.trim()) { apply(draft.value.trim(), draftHair.value.trim()); clear(); }
+    };
     clearDraft(); refresh();
     return { panel, clear };
 }
 
-async function openNovelLibrary(field = null, slotName = null) {
+async function openNovelLibrary(field = null, slotName = null, slotHair = null) {
     if (document.querySelector('.iig-novel-library')) return;
     const s = getSettings(), ctx = getContext();
     let scope = field && getActiveRefScope();
@@ -11842,7 +11893,7 @@ async function openNovelLibrary(field = null, slotName = null) {
             <div class="iig-entry-grid"></div><p class="iig-packs-intro" role="status"></p>
             <div class="iig-novel-fields iig-novel-editor" hidden><div class="iig-novel-editor-head"><strong class="iig-novel-editor-title"></strong><span class="iig-novel-editor-badge"><i class="fa-solid ${kindIcon}" aria-hidden="true"></i><span>${t(label)}</span></span></div>
             <label><span class="iig-novel-field-label">${t('novelName')}</span><input class="text_pole" maxlength="80"></label>${field ? `<label><span class="iig-novel-field-label">${t('novelNote')}</span><input class="text_pole iig-novel-note" maxlength="120"></label>` : ''}
-            <label><span class="iig-novel-field-label">${t(label)}</span><textarea class="text_pole" rows="1" maxlength="2000"></textarea></label><div class="iig-novel-editor-actions"></div></div>`;
+            ${field ? '<div class="iig-novel-text-fields">' : ''}<label><span class="iig-novel-field-label">${t(label)}</span><textarea class="text_pole" rows="1" maxlength="2000"></textarea></label>${field ? `<label><span class="iig-novel-field-label">${t('novelHair')}</span><textarea class="text_pole iig-novel-hair" rows="1" maxlength="200" placeholder="${t('novelHairExample')}" aria-describedby="iig_novel_hair_hint"></textarea><small class="iig-novel-hair-hint" id="iig_novel_hair_hint">${t('novelHairHint')}</small></label></div>` : ''}<div class="iig-novel-editor-actions"></div></div>`;
         const toolbar = root.querySelector('.iig-entry-toolbar'), editor = root.querySelector('.iig-novel-editor'), editorTitle = editor.querySelector('.iig-novel-editor-title');
         const buttons = {};
         const actions = packNode('div', 'iig-entry-actions iig-card-actions');
@@ -11857,9 +11908,11 @@ async function openNovelLibrary(field = null, slotName = null) {
         const favourite = packIconButton('', 'fa-star', iigT('iig_ui_novelFavourite'), { labelHidden: true });
         favourite.dataset.action = 'novelFavourite';
         actions.append(favourite);
-        for (const [action, icon] of [['novelEdit','fa-pen'], ['novelDelete','fa-trash-can']]) {
+        const entryActions = [['novelEdit','fa-pen'], ...(field ? [] : [['novelDuplicate','fa-clone']]), ['novelDelete','fa-trash-can']];
+        for (const [action, icon] of entryActions) {
             const button = packIconButton(action === 'novelDelete' ? 'iig-packs-delete' : '', icon, iigT('iig_ui_' + action), { labelHidden: true });
             button.dataset.action = action;
+            buttons[action] = button;
             actions.append(button);
         }
         for (const [action, icon] of [['novelNew','fa-plus'], ['novelCancel','fa-xmark'], ['novelSave','fa-check']]) {
@@ -11870,12 +11923,12 @@ async function openNovelLibrary(field = null, slotName = null) {
             (inEditor ? editor : toolbar).lastElementChild.append(button);
         }
         const search = toolbar.querySelector('input'), grid = root.querySelector('.iig-entry-grid'), status = root.querySelector('[role="status"]');
-        const name = editor.querySelector('input'), note = editor.querySelector('.iig-novel-note'), text = editor.querySelector('textarea');
+        const name = editor.querySelector('input'), note = editor.querySelector('.iig-novel-note'), text = editor.querySelector('textarea'), hair = editor.querySelector('.iig-novel-hair');
         let id = field ? '' : s[key], editing = null;
         const selected = () => s.novelLibrary.find(e => e.kind === kind && e.id === id);
         if (field) {
-            appearance = makeAppearancePanel(ctx, s, value => {
-                text.value = value; text.dispatchEvent(new Event('input')); text.focus();
+            appearance = makeAppearancePanel(ctx, s, (value, hairstyle) => {
+                text.value = value; hair.value = hairstyle; text.dispatchEvent(new Event('input')); fitEntryText(); text.focus();
             });
             editorTitle.closest('.iig-novel-editor-head').after(appearance.panel);
         }
@@ -11911,38 +11964,58 @@ async function openNovelLibrary(field = null, slotName = null) {
                     card.firstElementChild.prepend(star);
                 }
                 if (field && item.note) tile.append(packNode('small', 'iig-entry-note', item.note));
-                tile.append(packNode('span','iig-entry-preview',item.text));
+                tile.append(packNode('span','iig-entry-preview',[item.text, item.hair].filter(Boolean).join(' · ')));
                 if (!field && item.id === s[key]) tile.append(packNode('small','iig-entry-active',iigT('iig_ui_novelActive')));
                 cards.append(tile);
             }
             grid.replaceChildren(cards);
             status.textContent = entries.length ? '' : iigT('iig_ui_' + (query ? 'novelNoMatch' : 'novelEmpty'));
             buttons.novelNew.disabled = s.novelLibrary.length >= 128;
+            if (buttons.novelDuplicate) buttons.novelDuplicate.disabled = buttons.novelNew.disabled;
             selection();
         }
-        function edit(open, entry) {
+        function edit(open, entry, copy = false) {
             appearance?.clear();
-            editing = entry;
+            editing = copy ? null : entry;
             library.classList.toggle('is-editing', open);
             if (!field) switcher.hidden = open;
             editor.hidden = !open; toolbar.hidden = grid.hidden = status.hidden = open;
             if (!open) { render(); search.focus(); return; }
-            editorTitle.textContent = iigT('iig_ui_' + (entry ? 'novelEdit' : 'novelNew'));
-            name.value = entry?.name || '';
+            editorTitle.textContent = iigT('iig_ui_' + (copy ? 'novelDuplicate' : entry ? 'novelEdit' : 'novelNew'));
+            name.value = copy ? iigT('iig_ui_novelCopyName', { name: entry.name }).slice(0, 80) : entry?.name || '';
             if (note) note.value = entry?.note || '';
             text.value = entry?.text ?? field?.value ?? '';
+            if (hair) hair.value = entry ? entry.hair || '' : slotHair?.value || '';
             fitEntryText();
             validate(); name.focus();
+            if (copy) name.select();
+        }
+        async function remove(entry) {
+            const confirmed = await showIigConfirm(
+                sanitizeForHtml(iigT('iig_ui_novelDelete')),
+                `<p class="iig-entry-confirm">${sanitizeForHtml(iigT('iig_ui_novelDeleteConfirm', { name: entry.name }))}</p>`,
+                { okButton: iigT('iig_ui_novelDelete'), cancelButton: iigT('iig_ui_novelCancel') },
+            );
+            const index = s.novelLibrary.indexOf(entry);
+            if (!confirmed || index < 0 || !library.isConnected) return;
+            s.novelLibrary.splice(index, 1);
+            if (!field && s[key] === entry.id) s[key] = '';
+            if (id === entry.id) id = '';
+            saveSettings();
+            render(); search.focus();
         }
         function fitEntryText() {
             if (CSS.supports('field-sizing', 'content')) return;
-            text.style.height = 'auto';
-            const borders = text.offsetHeight - text.clientHeight;
-            text.style.height = `${text.scrollHeight + borders}px`;
+            for (const box of [text, hair].filter(Boolean)) {
+                box.style.height = 'auto';
+                const borders = box.offsetHeight - box.clientHeight;
+                box.style.height = `${box.scrollHeight + borders}px`;
+            }
         }
         const validate = () => { buttons.novelSave.disabled = !(name.value.trim() && text.value.trim()); };
         search.oninput = render; name.oninput = validate;
         text.oninput = () => { fitEntryText(); validate(); };
+        if (hair) hair.oninput = fitEntryText;
         root.onclick = e => {
             const target = e.target.closest('button');
             if (s.apiType !== 'novelai') return;
@@ -11978,6 +12051,8 @@ async function openNovelLibrary(field = null, slotName = null) {
                 slotName.dispatchEvent(new Event('input'));
                 field.value = entry.text;
                 field.dispatchEvent(new Event('input'));
+                slotHair.value = entry.hair || '';
+                slotHair.dispatchEvent(new Event('input'));
                 scope = getActiveRefScope();
                 clearTimeout(addedTimer);
                 grid.querySelector('.iig-entry-added')?.remove();
@@ -11989,19 +12064,17 @@ async function openNovelLibrary(field = null, slotName = null) {
                 return;
             }
             if (action === 'novelNew' || action === 'novelEdit') { edit(true, action === 'novelEdit' ? entry : null); return; }
+            if (action === 'novelDuplicate' && entry && s.novelLibrary.length < 128) { edit(true, entry, true); return; }
+            if (action === 'novelDelete' && entry) { remove(entry); return; }
             if (action === 'novelCancel') { edit(false); return; }
             if (action === 'novelSave' && name.value.trim() && text.value.trim()) {
                 const item = editing || { kind, id: Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-') };
                 if (!editing && s.novelLibrary.length >= 128) return;
                 Object.assign(item, {name: name.value.trim(), text: text.value.trim()});
                 if (note) item.note = note.value.trim();
+                if (hair) item.hair = hair.value.trim();
                 if (!editing) s.novelLibrary.push(item);
                 id = item.id; search.value = ''; edit(false);
-            } else if (action === 'novelDelete' && entry) {
-                s.novelLibrary.splice(s.novelLibrary.indexOf(entry), 1);
-                if (!field && s[key] === entry.id) s[key] = '';
-                if (id === entry.id) id = '';
-                render(); search.focus();
             } else return;
             saveSettings();
         };
@@ -12020,9 +12093,10 @@ function bindRefSlotEvents() {
         const nameInput = slot.querySelector('.iig-ref-name');
         const tools = document.createElement('div');
         tools.className = 'iig-novel-slot-tools iig-novel-fields';
-        tools.innerHTML = `<textarea class="text_pole iig-novel-description" rows="3" maxlength="2000" aria-label="${sanitizeForHtml(iigT('iig_ui_novelAppearance'))}" placeholder="${sanitizeForHtml(iigT('iig_ui_novelAppearance'))}"></textarea><button type="button" class="menu_button iig-novel-pill"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>${sanitizeForHtml(iigT('iig_ui_novelLibrary'))}</span></button>`;
+        tools.innerHTML = `<textarea class="text_pole iig-novel-description" rows="3" maxlength="2000" aria-label="${sanitizeForHtml(iigT('iig_ui_novelAppearance'))}" placeholder="${sanitizeForHtml(iigT('iig_ui_novelAppearance'))}"></textarea><textarea class="text_pole iig-novel-hair" rows="3" maxlength="200" aria-label="${sanitizeForHtml(iigT('iig_ui_novelHair'))}" placeholder="${sanitizeForHtml(iigT('iig_ui_novelHair'))}" title="${sanitizeForHtml(iigT('iig_ui_novelHairHint'))}"></textarea><button type="button" class="menu_button iig-novel-pill"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>${sanitizeForHtml(iigT('iig_ui_novelLibrary'))}</span></button>`;
         slot.append(tools);
         const field = tools.querySelector('textarea');
+        const hair = tools.querySelector('.iig-novel-hair');
         const libraryButton = tools.querySelector('button');
         const actions = packNode('div', 'iig-novel-slot-actions');
         const clear = packIconButton('iig-novel-pill iig-clear-description', 'fa-eraser', iigT('iig_ui_novelClearSlot'));
@@ -12030,7 +12104,8 @@ function bindRefSlotEvents() {
         tools.append(actions);
         const refFor = container => refType === 'npc' ? container.npcReferences[npcIndex] : container[`${refType}Ref`];
         field.value = refFor(getActiveRefs())?.novelDescription || '';
-        const syncClear = () => { clear.disabled = !(field.value || nameInput.value); };
+        hair.value = refFor(getActiveRefs())?.novelHair || '';
+        const syncClear = () => { clear.disabled = !(field.value || hair.value || nameInput.value); };
         syncClear();
         bindIig(nameInput, 'input', syncClear);
         bindIig(clear, 'click', () => {
@@ -12040,17 +12115,20 @@ function bindRefSlotEvents() {
             if (!ref) return;
             ref.name = nameInput.value = '';
             ref.novelDescription = field.value = '';
+            ref.novelHair = hair.value = '';
             saveActiveRefs(handle);
             syncClear();
         });
-        bindIig(field, 'input', () => {
-            if (getSettings().apiType !== 'novelai') return;
-            const handle = getActiveRefScope({ forWrite: true });
-            refFor(handle.container).novelDescription = field.value;
-            saveActiveRefs(handle);
-            syncClear();
-        });
-        bindIig(libraryButton, 'click', () => openNovelLibrary(field, nameInput));
+        for (const [input, key] of [[field, 'novelDescription'], [hair, 'novelHair']]) {
+            bindIig(input, 'input', () => {
+                if (getSettings().apiType !== 'novelai') return;
+                const handle = getActiveRefScope({ forWrite: true });
+                refFor(handle.container)[key] = input.value;
+                saveActiveRefs(handle);
+                syncClear();
+            });
+        }
+        bindIig(libraryButton, 'click', () => openNovelLibrary(field, nameInput, hair));
         let nameEditScope = null;
         bindIig(nameInput, 'input', (e) => {
             const current = getActiveRefScope().container;
@@ -13142,6 +13220,24 @@ for (const [prefix, table] of Object.entries({
     for (const [key, text] of Object.entries(table.ru)) IIG_LOCALES['ru-ru'][prefix + key] = text;
 }
 
+/** Default hairstyles for prompts, e.g. "Mira: hair down; Ace: slicked back hair". */
+function registerHairMacro(context) {
+    if (typeof context.macros?.register !== 'function') return;
+    context.macros.register('ace_hair', {
+        description: 'Default hairstyles of the current character descriptions.',
+        returns: 'Name: hairstyle pairs separated by semicolons.',
+        handler: () => {
+            const refs = getActiveRefs();
+            return [refs.charRef, refs.userRef, ...refs.npcReferences.slice(0, 4)].map((ref, i) => {
+                const name = (ref?.name || (i === 0 ? getStCharName() : i === 1 ? getStUserName() : '')).split(',')[0].trim();
+                const hair = ref?.novelHair?.trim();
+                return name && hair ? `${name}: ${hair}` : '';
+            }).filter(Boolean).join('; ');
+        },
+    });
+    addIigDisposer(() => context.macros?.registry?.unregisterMacro?.('ace_hair'));
+}
+
 function cleanupIig() {
     if (_iigCleanupPromise) return _iigCleanupPromise;
     if (!_iigDisposed) {
@@ -13297,6 +13393,7 @@ function cleanupIig() {
         trackIigTask(migrateBase64Refs()).catch(e => iigLog('ERROR', `migrateBase64Refs crashed: ${e.message}`));
 
         registerIigLocale();
+        registerHairMacro(context);
         listenIig(document, 'keydown', event => {
             const chord = libraryShortcutChord(event);
             if (!chord || event.defaultPrevented || event.target.closest?.('#iig_library_shortcut_row') || (event.target.id !== 'send_textarea' && event.target.closest?.('input,textarea,select,[contenteditable="true"]'))) return;
