@@ -768,15 +768,21 @@ function iigLog(level, ...args) {
     }
 }
 
-function exportLogs() {
-    const logsText = logBuffer.join('\n');
-    const blob = new Blob([logsText], { type: 'text/plain' });
+function saveIigFile(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `iig-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
+}
+
+function exportLogs() {
+    const logsText = logBuffer.join('\n');
+    saveIigFile(new Blob([logsText], { type: 'text/plain' }), `iig-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`);
     toastr.success(sanitizeForHtml(iigT('iig_logsExported')), sanitizeForHtml(iigT('iig_title')), { escapeHtml: false });
 }
 
@@ -803,6 +809,9 @@ const defaultSettings = Object.freeze({
     novelRatio: '1:1',
     novelRotateRatio: false,
     novelLibraryShortcut: '',
+    novelStyleShortcut: '',
+    novelLibraryColumns: 2,
+    novelLibraryColumnsMobile: 1,
     novelModel: 'nai-diffusion-4-5-full',
     novelEndpoint: 'https://image.novelai.net/',
     novelToken: '',
@@ -1742,8 +1751,6 @@ const PROMPT_MODEL_I18N = {
         guidancePlaceholder: '<ooc>\n...\n</ooc>',
         guidancePersistence: 'Depth 0 places guidance after the latest reply. Each step moves it one message earlier.',
         guidanceDepth: 'Depth', guidanceEnabled: 'Enable OOC',
-        guidanceSet: 'Active',
-        guidanceEmpty: 'Not set',
         guidanceLocationHint: 'Use OOC for directions only the prompt model should see.',
         guidanceUnavailable: 'Enable Prompt Model to use image-only guidance.',
         selectedPromptMissing: 'Selected prompt no longer exists',
@@ -1844,8 +1851,6 @@ const PROMPT_MODEL_I18N = {
         guidancePlaceholder: '<ooc>\n...\n</ooc>',
         guidancePersistence: 'Глубина 0 помещает указания после последнего ответа. Каждый шаг сдвигает их на одно сообщение раньше.',
         guidanceDepth: 'Глубина', guidanceEnabled: 'Включить OOC',
-        guidanceSet: 'Активны',
-        guidanceEmpty: 'Не заданы',
         guidanceLocationHint: 'Используйте OOC для указаний только модели промпта.',
         guidanceUnavailable: 'Включите модель промпта для отдельных указаний.',
         selectedPromptMissing: 'Выбранный промпт больше не существует',
@@ -7750,15 +7755,7 @@ async function downloadGeneratedImage(imgElement) {
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const filename = `iig_${timestamp}${ext ? `.${ext}` : ''}`;
 
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        saveIigFile(blob, filename);
 
         toastr.success(sanitizeForHtml(iigT('iig_imageDownloaded')), sanitizeForHtml(iigT('iig_title')), { timeOut: 2000, escapeHtml: false });
     } catch (error) {
@@ -8595,8 +8592,8 @@ const IIG_UI_I18N = {
         referenceOptions: 'Reference Options',
         referenceOptionsSubtitle: 'Matching, scope and send rules',
         referenceHint: 'Names support comma-separated aliases. Photo limits depend on the provider.',
-        novelActiveStyle: 'Active style', novelToken: 'NovelAI token',
-        novelStyleText: 'Style', novelNegative: 'Negative prompt', novelNegativeOff: 'No active negative', novelPromptLibrary: 'Prompt Library',
+        novelToken: 'NovelAI token',
+        novelStyleText: 'Style', novelNegative: 'Negative prompt', novelPromptLibrary: 'Prompt Library',
         novelAdd: 'Add', novelAdded: 'Added',
         novelFavourite: 'Favourite',
         tagsChoose: 'Choose portrait', tagsPortraitIncluded: 'Portrait included', tagsCard: 'Character card', tagsPersona: 'User persona', tagsMissingSource: 'No description available for this source.',
@@ -8604,15 +8601,18 @@ const IIG_UI_I18N = {
         tagsTokens: 'Max output tokens',
         tagsNoProfile: 'Choose a vision-capable Chat Completion profile', tagsInstruction: 'Analysis instruction', tagsReset: 'Restore default', tagsAnalyze: 'Analyze', tagsDraft: 'Suggested appearance', tagsDraftHair: 'Suggested hairstyle', tagsUse: 'Use these tags', tagsBadFile: 'Choose a JPEG, PNG or WebP up to 12 MiB.', tagsInvalid: 'Expected one short line of comma-separated tags. Try again or edit the instruction.',
         descriptionSearch: 'Search by name or note',
-        novelSearch: 'Search by name', novelEdit: 'Edit entry', novelEmpty: 'No entries yet', novelNoMatch: 'No matching entries', novelDeactivate: 'Deactivate', novelActive: 'Active', novelCancel: 'Cancel',
+        novelSearch: 'Search by name', novelEdit: 'Edit entry', novelEmpty: 'No entries yet', novelNoMatch: 'No matching entries', novelActive: 'Active', novelCancel: 'Cancel',
         novelMediumHint: 'Medium uses a fixed negative prompt. Your library selection stays saved.', novelUsageBlocked: 'V5 Opus allowance is empty or could not be verified. No image requested.',
         novelRatio: 'Aspect ratio',
         libraryShortcut: 'Prompt Library shortcut', shortcutRecord: 'Record shortcut', shortcutPress: 'Press Ctrl, Alt or Cmd + a key', shortcutClear: 'Clear shortcut',
+        libraryExport: 'Export styles & negatives', libraryImport: 'Import styles & negatives', libraryExported: 'Prompt Library exported.', libraryImported: 'Added {added}. Skipped {skipped} already in the library or over the limit.', libraryBadFile: 'This file is not a Prompt Library export.',
+        styleShortcut: 'Active style shortcut', libraryColumns: 'Library columns', libraryOptions: 'Library Options', libraryOptionsSubtitle: 'Columns, export and import',
         novelResolution: 'Resolution', novelNormal: 'Normal', novelLarge: 'Large (uses Anlas)',
         novelRotateRatio: 'Rotate aspect ratio',
         novelProtect: 'Require free Opus eligibility', novelPeople: 'Character Descriptions', novelAppearance: 'Appearance',
         novelHair: 'Default hairstyle', novelHairExample: 'e.g. hair down, side part', novelHairHint: 'Used unless the scene sets another hairstyle. Keep hair color, length and texture in Appearance.',
-        novelLibrary: 'Description library', novelStyles: 'Style library', novelNew: 'New entry', novelApply: 'Use entry', novelSave: 'Save entry', novelDelete: 'Delete entry', novelDeleteConfirm: 'Delete "{name}"? This can’t be undone.', novelDuplicate: 'Duplicate entry', novelCopyName: '{name} copy', novelName: 'Entry name', novelNote: 'Note', novelText: 'Text', novelOff: 'No active style', novelClearSlot: 'Clear slot',
+        novelLibrary: 'Description library', novelNew: 'New entry', novelSave: 'Save entry', novelDelete: 'Delete entry', novelDeleteConfirm: 'Delete "{name}"? This can’t be undone.', novelDuplicate: 'Duplicate entry', novelCopyName: '{name} copy', novelName: 'Entry name', novelNote: 'Note', novelClearSlot: 'Clear slot',
+        novelFolder: 'Folder', novelFolderNone: 'No folder', novelFolderAll: 'All', novelFolders: 'Folders', novelMore: 'Entry actions',
         novelQueued: 'Queued · {ahead} ahead', novelQueueFull: 'Image queue is full. Retry when a slot opens.', novelBlocked: 'Free Opus eligibility could not be verified. No image requested.', novelNoImage: 'NovelAI returned no PNG image.',
         alwaysChar: 'Always send Char',
         alwaysUser: 'Always send User',
@@ -8790,8 +8790,8 @@ const IIG_UI_I18N = {
         referenceOptions: 'Параметры референсов',
         referenceOptionsSubtitle: 'Сопоставление, область действия и правила отправки',
         referenceHint: 'Псевдонимы указываются через запятую. Лимит фото зависит от провайдера.',
-        novelActiveStyle: 'Активный стиль', novelToken: 'Токен NovelAI',
-        novelStyleText: 'Стиль', novelNegative: 'Негативный промпт', novelNegativeOff: 'Без негативного промпта', novelPromptLibrary: 'Библиотека промптов',
+        novelToken: 'Токен NovelAI',
+        novelStyleText: 'Стиль', novelNegative: 'Негативный промпт', novelPromptLibrary: 'Библиотека промптов',
         novelAdd: 'Добавить', novelAdded: 'Добавлено',
         novelFavourite: 'Избранное',
         tagsChoose: 'Выбрать портрет', tagsPortraitIncluded: 'Портрет добавлен', tagsCard: 'Карточка персонажа', tagsPersona: 'Персона пользователя', tagsMissingSource: 'Для этого источника нет описания.',
@@ -8799,15 +8799,18 @@ const IIG_UI_I18N = {
         tagsTokens: 'Лимит выходных токенов',
         tagsNoProfile: 'Выберите профиль Chat Completion с поддержкой изображений', tagsInstruction: 'Инструкция для анализа', tagsReset: 'Восстановить по умолчанию', tagsAnalyze: 'Анализировать', tagsDraft: 'Предложенная внешность', tagsDraftHair: 'Предложенная причёска', tagsUse: 'Использовать теги', tagsBadFile: 'Выберите JPEG, PNG или WebP размером до 12 МиБ.', tagsInvalid: 'Нужна короткая строка тегов через запятую. Повторите запрос или измените инструкцию.',
         descriptionSearch: 'Поиск по названию или заметке',
-        novelSearch: 'Поиск по названию', novelEdit: 'Редактировать запись', novelEmpty: 'Пока нет записей', novelNoMatch: 'Ничего не найдено', novelDeactivate: 'Отключить', novelActive: 'Активно', novelCancel: 'Отмена',
+        novelSearch: 'Поиск по названию', novelEdit: 'Редактировать запись', novelEmpty: 'Пока нет записей', novelNoMatch: 'Ничего не найдено', novelActive: 'Активно', novelCancel: 'Отмена',
         novelMediumHint: 'В режиме Medium негативный промпт фиксирован. Ваш выбор в библиотеке сохранён.', novelUsageBlocked: 'Лимит Opus для V5 исчерпан или не подтверждён. Запрос изображения не отправлен.',
         novelRatio: 'Соотношение сторон',
         libraryShortcut: 'Сочетание клавиш для библиотеки промптов', shortcutRecord: 'Записать сочетание', shortcutPress: 'Нажмите Ctrl, Alt или Cmd + клавишу', shortcutClear: 'Сбросить сочетание',
+        libraryExport: 'Экспорт стилей и негативов', libraryImport: 'Импорт стилей и негативов', libraryExported: 'Библиотека промптов экспортирована.', libraryImported: 'Добавлено: {added}. Пропущено: {skipped} (уже есть или превышен лимит).', libraryBadFile: 'Этот файл не является экспортом библиотеки промптов.',
+        styleShortcut: 'Сочетание клавиш для активного стиля', libraryColumns: 'Колонки библиотеки', libraryOptions: 'Настройки библиотеки', libraryOptionsSubtitle: 'Колонки, экспорт и импорт',
         novelResolution: 'Разрешение', novelNormal: 'Обычное', novelLarge: 'Большое (расходует Anlas)',
         novelRotateRatio: 'Чередовать соотношения сторон',
         novelProtect: 'Только бесплатные генерации Opus', novelPeople: 'Описания персонажей', novelAppearance: 'Внешность',
         novelHair: 'Обычная причёска', novelHairExample: 'например, hair down, side part', novelHairHint: 'Используется, если в сцене не задана другая причёска. Цвет, длину и текстуру волос указывайте во «Внешности».',
-        novelLibrary: 'Библиотека описаний', novelStyles: 'Библиотека стилей', novelNew: 'Новая запись', novelApply: 'Применить', novelSave: 'Сохранить запись', novelDelete: 'Удалить запись', novelDeleteConfirm: 'Удалить «{name}»? Это действие нельзя отменить.', novelDuplicate: 'Дублировать запись', novelCopyName: '{name} (копия)', novelName: 'Название', novelNote: 'Заметка', novelText: 'Текст', novelOff: 'Без стиля', novelClearSlot: 'Очистить слот',
+        novelLibrary: 'Библиотека описаний', novelNew: 'Новая запись', novelSave: 'Сохранить запись', novelDelete: 'Удалить запись', novelDeleteConfirm: 'Удалить «{name}»? Это действие нельзя отменить.', novelDuplicate: 'Дублировать запись', novelCopyName: '{name} (копия)', novelName: 'Название', novelNote: 'Заметка', novelClearSlot: 'Очистить слот',
+        novelFolder: 'Папка', novelFolderNone: 'Без папки', novelFolderAll: 'Все', novelFolders: 'Папки', novelMore: 'Действия с записью',
         novelQueued: 'В очереди · впереди: {ahead}', novelQueueFull: 'Очередь изображений заполнена. Повторите, когда освободится место.', novelBlocked: 'Бесплатная генерация Opus не подтверждена. Запрос изображения не отправлен.', novelNoImage: 'NovelAI не вернул изображение PNG.',
         alwaysChar: 'Всегда отправлять персонажа',
         alwaysUser: 'Всегда отправлять пользователя',
@@ -9048,7 +9051,21 @@ function createSettingsUI() {
                             <label><span data-i18n="iig_ui_novelRatio">Aspect ratio</span><select id="iig_novel_ratio">${Object.keys(NOVEL_SIZES).map(r => `<option>${r}</option>`).join('')}</select></label>
                             <label class="checkbox_label"><input type="checkbox" id="iig_novel_rotate_ratio"><span data-i18n="iig_ui_novelRotateRatio">Rotate aspect ratio</span></label>
                             <label class="checkbox_label"><input type="checkbox" id="iig_novel_protect"><span data-i18n="iig_ui_novelProtect">Require free Opus eligibility</span></label>
-                            <button type="button" id="iig_novel_styles" class="menu_button iig-novel-pill"><i class="fa-solid fa-palette" aria-hidden="true"></i><span data-i18n="iig_ui_novelPromptLibrary">Prompt Library</span></button>
+                            <button type="button" id="iig_novel_styles" class="menu_button"><i class="fa-solid fa-palette" aria-hidden="true"></i><span data-i18n="iig_ui_novelPromptLibrary">Prompt Library</span></button>
+                            <details class="iig-ref-options">
+                                <summary>
+                                    <span class="iig-ref-options-title"><i class="fa-solid fa-sliders"></i> <span data-i18n="iig_ui_libraryOptions">Library Options</span></span>
+                                    <span class="iig-ref-options-subtitle" data-i18n="iig_ui_libraryOptionsSubtitle">Columns, export and import</span>
+                                </summary>
+                                <div class="iig-ref-options-body">
+                                    <label><span data-i18n="iig_ui_libraryColumns">Library columns</span><select id="iig_library_columns">${LIBRARY_COLUMNS.options.map(n => `<option value="${n}" ${libraryColumns(settings) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+                                    <div class="iig-maintenance-row">
+                                        <button type="button" id="iig_library_export" class="menu_button iig-maint-btn"><i class="fa-solid fa-file-export" aria-hidden="true"></i><span data-i18n="iig_ui_libraryExport">Export styles &amp; negatives</span></button>
+                                        <button type="button" id="iig_library_import" class="menu_button iig-maint-btn"><i class="fa-solid fa-file-import" aria-hidden="true"></i><span data-i18n="iig_ui_libraryImport">Import styles &amp; negatives</span></button>
+                                        <input type="file" id="iig_library_import_file" accept=".json,application/json" hidden>
+                                    </div>
+                                </div>
+                            </details>
                         </div>
                         <div class="flex-row iig-api-row" id="iig_api_key_row">
                             <label for="iig_api_key" data-i18n="iig_ui_apiKey">API Key</label>
@@ -9320,14 +9337,16 @@ function createSettingsUI() {
                     <details class="iig-section iig-accordion">
                         <summary><h4><i class="fa-solid fa-sliders"></i> <span data-i18n="iig_ui_generationSettings">Generation Settings</span></h4></summary>
 
-                        <!-- OpenAI params -->
-                        <div id="iig_library_shortcut_row" class="iig-novel-fields iig-hidden" role="group" aria-labelledby="iig_library_shortcut_title">
-                            <span id="iig_library_shortcut_title" data-i18n="iig_ui_libraryShortcut">Prompt Library shortcut</span>
-                            <div class="iig-maintenance-row">
-                                <button type="button" id="iig_library_shortcut" class="menu_button iig-maint-btn" aria-pressed="false"><i class="fa-solid fa-keyboard" aria-hidden="true"></i><span></span></button>
-                                <button type="button" id="iig_library_shortcut_clear" class="menu_button iig-maint-btn"><i class="fa-solid fa-eraser" aria-hidden="true"></i><span data-i18n="iig_ui_shortcutClear">Clear shortcut</span></button>
-                            </div>
+                        <div id="iig_library_shortcut_row" class="iig-novel-fields iig-hidden">
+                            ${[['library', 'libraryShortcut', 'Prompt Library shortcut'], ['style', 'styleShortcut', 'Active style shortcut']].map(([id, key, label]) => `<div class="iig-novel-fields" role="group" aria-labelledby="iig_${id}_shortcut_title">
+                                <span id="iig_${id}_shortcut_title" data-i18n="iig_ui_${key}">${label}</span>
+                                <div class="iig-maintenance-row">
+                                    <button type="button" id="iig_${id}_shortcut" class="menu_button iig-maint-btn" aria-pressed="false"><i class="fa-solid fa-keyboard" aria-hidden="true"></i><span></span></button>
+                                    <button type="button" id="iig_${id}_shortcut_clear" class="menu_button iig-maint-btn"><i class="fa-solid fa-eraser" aria-hidden="true"></i><span data-i18n="iig_ui_shortcutClear">Clear shortcut</span></button>
+                                </div>
+                            </div>`).join('')}
                         </div>
+                        <!-- OpenAI params -->
                         <div class="flex-row ${settings.apiType !== 'openai' ? 'iig-hidden' : ''}" id="iig_size_row">
                             <label for="iig_size" data-i18n="iig_ui_size">Size</label>
                             <select id="iig_size" class="flex1">
@@ -11844,12 +11863,63 @@ function makeAppearancePanel(ctx, settings, apply) {
     return { panel, clear };
 }
 
-async function openNovelLibrary(field = null, slotName = null, slotHair = null) {
+const PROMPT_LIBRARY_FILE = 'iig-prompt-library';
+const LIBRARY_LIMIT = 128;
+const LIBRARY_COLUMNS = IS_MOBILE_OS ? { key: 'novelLibraryColumnsMobile', options: [1, 2] } : { key: 'novelLibraryColumns', options: [2, 3, 4] };
+const libraryColumns = s => LIBRARY_COLUMNS.options.includes(s[LIBRARY_COLUMNS.key]) ? s[LIBRARY_COLUMNS.key] : LIBRARY_COLUMNS.options[0];
+
+/** Reuses an existing folder's spelling when only the letter case differs. */
+function matchFolder(names, typed) {
+    const lower = typed.toLocaleLowerCase();
+    return names.find(name => name.toLocaleLowerCase() === lower) || typed;
+}
+
+function exportPromptLibrary() {
+    const title = sanitizeForHtml(iigT('iig_title'));
+    const entries = getSettings().novelLibrary
+        .filter(item => item.kind === 'style' || item.kind === 'negative')
+        .map(({ kind, name, folder, text, favourite }) => ({ kind, name, ...(folder && { folder }), text, ...(favourite === true && { favourite }) }));
+    if (!entries.length) { toastr.warning(sanitizeForHtml(iigT('iig_ui_novelEmpty')), title, { escapeHtml: false }); return; }
+    const data = JSON.stringify({ type: PROMPT_LIBRARY_FILE, version: 1, entries }, null, 2);
+    saveIigFile(new Blob([data], { type: 'application/json' }), `prompt-library-${new Date().toISOString().slice(0, 10)}.json`);
+    toastr.success(sanitizeForHtml(iigT('iig_ui_libraryExported')), title, { escapeHtml: false });
+}
+
+async function importPromptLibrary(file) {
+    const s = getSettings(), title = sanitizeForHtml(iigT('iig_title'));
+    let data = null;
+    if (file.size <= 2 * 1024 * 1024) {
+        try { data = JSON.parse(await file.text()); } catch { data = null; }
+    }
+    if (data?.type !== PROMPT_LIBRARY_FILE || !Array.isArray(data.entries)) {
+        toastr.error(sanitizeForHtml(iigT('iig_ui_libraryBadFile')), title, { escapeHtml: false });
+        return;
+    }
+    const clean = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+    let added = 0, skipped = 0;
+    for (const entry of data.entries) {
+        const kind = entry?.kind, name = clean(entry?.name, 80), text = clean(entry?.text, 2000);
+        if ((kind !== 'style' && kind !== 'negative') || !name || !text) { skipped++; continue; }
+        const same = s.novelLibrary.filter(item => item.kind === kind);
+        if (s.novelLibrary.length >= LIBRARY_LIMIT || same.some(item => item.name === name && item.text === text)) { skipped++; continue; }
+        const item = { kind, id: packsNewId(), name, text };
+        const folder = clean(entry.folder, 40);
+        if (folder) item.folder = matchFolder(same.map(other => other.folder).filter(Boolean), folder);
+        if (entry.favourite === true) item.favourite = true;
+        s.novelLibrary.push(item);
+        added++;
+    }
+    if (added) saveSettings();
+    toastr.info(sanitizeForHtml(iigT('iig_ui_libraryImported', { added, skipped })), title, { escapeHtml: false });
+}
+
+async function openNovelLibrary(field = null, slotName = null, slotHair = null, editStyle = false) {
     if (document.querySelector('.iig-novel-library')) return;
     const s = getSettings(), ctx = getContext();
     let scope = field && getActiveRefScope();
     let addedTimer;
     let appearance;
+    let startEditing;
     const library = document.createElement('div');
     library.className = 'iig-packs-popup iig-novel-library iig-prompt-library';
     if (field) library.classList.add('iig-description-library');
@@ -11879,8 +11949,13 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
     close.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
     library.querySelector('.iig-packs-heading').append(close);
     const popup = new ctx.Popup(library, ctx.POPUP_TYPE.TEXT, '', { okButton: false, cancelButton: false, allowVerticalScrolling: true });
+    // Phones keep the popup width and only change the grid.
+    (IS_MOBILE_OS ? library : popup.dlg).style.setProperty('--iig-library-columns', String(libraryColumns(s)));
     close.onclick = () => popup.complete(ctx.POPUP_RESULT.AFFIRMATIVE);
-    try { await showIigPopup(popup); }
+    const showing = showIigPopup(popup);
+    // The dialog is attached synchronously, so the editor can measure and focus its fields.
+    startEditing?.();
+    try { await showing; }
     finally { clearTimeout(addedTimer); appearance?.clear(); }
 
     function makeEditor(kind) {
@@ -11892,13 +11967,13 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
         root.innerHTML = `<div class="iig-entry-toolbar"><input type="search" class="text_pole" placeholder="${t('novelSearch')}" aria-label="${t('novelSearch')}"><div class="iig-entry-actions"></div></div>
             <div class="iig-entry-grid"></div><p class="iig-packs-intro" role="status"></p>
             <div class="iig-novel-fields iig-novel-editor" hidden><div class="iig-novel-editor-head"><strong class="iig-novel-editor-title"></strong><span class="iig-novel-editor-badge"><i class="fa-solid ${kindIcon}" aria-hidden="true"></i><span>${t(label)}</span></span></div>
-            <label><span class="iig-novel-field-label">${t('novelName')}</span><input class="text_pole" maxlength="80"></label>${field ? `<label><span class="iig-novel-field-label">${t('novelNote')}</span><input class="text_pole iig-novel-note" maxlength="120"></label>` : ''}
+            <label><span class="iig-novel-field-label">${t('novelName')}</span><input class="text_pole" maxlength="80"></label>${field ? `<label><span class="iig-novel-field-label">${t('novelNote')}</span><input class="text_pole iig-novel-note" maxlength="120"></label>` : `<label><span class="iig-novel-field-label">${t('novelFolder')}</span><input class="text_pole iig-novel-folder" maxlength="40" autocomplete="off" list="iig_${kind}_folders" placeholder="${t('novelFolderNone')}"><datalist id="iig_${kind}_folders"></datalist></label>`}
             ${field ? '<div class="iig-novel-text-fields">' : ''}<label><span class="iig-novel-field-label">${t(label)}</span><textarea class="text_pole" rows="1" maxlength="2000"></textarea></label>${field ? `<label><span class="iig-novel-field-label">${t('novelHair')}</span><textarea class="text_pole iig-novel-hair" rows="1" maxlength="200" placeholder="${t('novelHairExample')}" aria-describedby="iig_novel_hair_hint"></textarea><small class="iig-novel-hair-hint" id="iig_novel_hair_hint">${t('novelHairHint')}</small></label></div>` : ''}<div class="iig-novel-editor-actions"></div></div>`;
         const toolbar = root.querySelector('.iig-entry-toolbar'), editor = root.querySelector('.iig-novel-editor'), editorTitle = editor.querySelector('.iig-novel-editor-title');
         const buttons = {};
         const actions = packNode('div', 'iig-entry-actions iig-card-actions');
+        const search = toolbar.querySelector('input'), grid = root.querySelector('.iig-entry-grid'), status = root.querySelector('[role="status"]');
         if (field) {
-            const search = toolbar.querySelector('input');
             search.placeholder = iigT('iig_ui_descriptionSearch');
             search.setAttribute('aria-label', search.placeholder);
             buttons.novelAdd = packIconButton('', 'fa-check', iigT('iig_ui_novelAdd'), { labelHidden: true });
@@ -11908,7 +11983,7 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
         const favourite = packIconButton('', 'fa-star', iigT('iig_ui_novelFavourite'), { labelHidden: true });
         favourite.dataset.action = 'novelFavourite';
         actions.append(favourite);
-        const entryActions = [['novelEdit','fa-pen'], ...(field ? [] : [['novelDuplicate','fa-clone']]), ['novelDelete','fa-trash-can']];
+        const entryActions = [...(field ? [] : [['novelFolder','fa-folder']]), ['novelEdit','fa-pen'], ...(field ? [] : [['novelDuplicate','fa-clone']]), ['novelDelete','fa-trash-can']];
         for (const [action, icon] of entryActions) {
             const button = packIconButton(action === 'novelDelete' ? 'iig-packs-delete' : '', icon, iigT('iig_ui_' + action), { labelHidden: true });
             button.dataset.action = action;
@@ -11922,9 +11997,16 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
             buttons[action] = button;
             (inEditor ? editor : toolbar).lastElementChild.append(button);
         }
-        const search = toolbar.querySelector('input'), grid = root.querySelector('.iig-entry-grid'), status = root.querySelector('[role="status"]');
         const name = editor.querySelector('input'), note = editor.querySelector('.iig-novel-note'), text = editor.querySelector('textarea'), hair = editor.querySelector('.iig-novel-hair');
-        let id = field ? '' : s[key], editing = null;
+        const folderInput = editor.querySelector('.iig-novel-folder');
+        let id = field ? '' : s[key], editing = null, folder = '', folderKey = null, closeOnDone = false, menu = '';
+        const folders = field ? null : packNode('div', 'iig-entry-folders');
+        if (folders) {
+            folders.setAttribute('role', 'group');
+            folders.setAttribute('aria-label', iigT('iig_ui_novelFolders'));
+            toolbar.after(folders);
+        }
+        const folderNames = (except = null) => [...new Set(s.novelLibrary.filter(e => e.kind === kind && e !== except && e.folder).map(e => e.folder))].sort((a, b) => a.localeCompare(b));
         const selected = () => s.novelLibrary.find(e => e.kind === kind && e.id === id);
         if (field) {
             appearance = makeAppearancePanel(ctx, s, (value, hairstyle) => {
@@ -11932,22 +12014,55 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
             });
             editorTitle.closest('.iig-novel-editor-head').after(appearance.panel);
         }
+        const picker = field ? null : packNode('div', 'iig-entry-folder-pick');
+        picker?.setAttribute('role', 'group');
+        picker?.setAttribute('aria-label', iigT('iig_ui_novelFolder'));
         function selection() {
             actions.remove();
+            if (picker) {
+                picker.remove();
+                buttons.novelFolder.hidden = !folderNames().length;
+                buttons.novelFolder.setAttribute('aria-expanded', 'false');
+            }
+            const shown = field ? id : menu;
             for (const card of grid.querySelectorAll('.iig-entry-card')) {
-                const chosen = card.dataset.id === (field ? id : s[key]);
-                card.setAttribute('aria-pressed', String(chosen));
-                if (chosen) {
+                card.setAttribute('aria-pressed', String(card.dataset.id === (field ? id : s[key])));
+                card.nextElementSibling?.setAttribute('aria-expanded', String(card.dataset.id === shown));
+                if (card.dataset.id === shown) {
                     favourite.setAttribute('aria-pressed', String(card.classList.contains('iig-favourite')));
-                    card.after(actions);
+                    card.parentElement.append(actions);
                 }
             }
         }
+        function renderFolders() {
+            const names = folderNames();
+            if (!names.includes(folder)) folder = '';
+            folders.hidden = !names.length;
+            const nextKey = names.join('\n');
+            if (nextKey !== folderKey) {
+                folderKey = nextKey;
+                folders.replaceChildren(...['', ...names].map(name => {
+                    const badge = packNode('button', 'menu_button', name || iigT('iig_ui_novelFolderAll'));
+                    badge.type = 'button'; badge.dataset.folder = name;
+                    return badge;
+                }));
+            }
+            for (const badge of folders.children) badge.setAttribute('aria-pressed', String(badge.dataset.folder === folder));
+        }
+        function mark(icon, label) {
+            const glyph = packNode('i', `fa-solid ${icon}`);
+            glyph.setAttribute('role', 'img');
+            glyph.setAttribute('aria-label', iigT('iig_ui_' + label));
+            return glyph;
+        }
         function render() {
+            if (folders) renderFolders();
             const query = search.value.trim().toLocaleLowerCase(), cards = document.createDocumentFragment();
-            const entries = s.novelLibrary.filter(e => e.kind === kind && `${e.name} ${e.note || ''}`.toLocaleLowerCase().includes(query));
-            entries.sort((a, b) => Number(b.favourite === true) - Number(a.favourite === true));
+            const active = field ? '' : s[key];
+            const entries = s.novelLibrary.filter(e => e.kind === kind && (!folder || e.folder === folder) && `${e.name} ${e.note || ''}`.toLocaleLowerCase().includes(query));
+            entries.sort((a, b) => Number(b.id === active) - Number(a.id === active) || Number(b.favourite === true) - Number(a.favourite === true));
             if (!entries.some(e => e.id === id)) id = '';
+            if (!entries.some(e => e.id === menu)) menu = '';
             for (const item of entries) {
                 const card = packNode('button', 'iig-entry-card');
                 const tile = packNode('div', 'iig-entry-tile');
@@ -11956,21 +12071,28 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
                 tile.append(header);
                 card.type = 'button'; card.dataset.id = item.id;
                 card.append(packNode('strong','',item.name));
+                if (!field) {
+                    if (item.folder && !folder) {
+                        const chip = packNode('small', 'iig-entry-folder', item.folder);
+                        chip.title = item.folder;
+                        card.append(chip);
+                    }
+                    const more = packIconButton('iig-entry-more', 'fa-ellipsis', iigT('iig_ui_novelMore'), { labelHidden: true });
+                    more.dataset.more = item.id;
+                    header.append(more);
+                }
                 if (item.favourite === true) {
                     card.classList.add('iig-favourite');
-                    const star = packNode('i', 'fa-solid fa-star iig-favourite-mark');
-                    star.setAttribute('role', 'img');
-                    star.setAttribute('aria-label', iigT('iig_ui_novelFavourite'));
-                    card.firstElementChild.prepend(star);
+                    card.firstElementChild.prepend(mark('fa-star iig-favourite-mark', 'novelFavourite'));
                 }
+                if (active && item.id === active) card.firstElementChild.append(mark('fa-check iig-active-mark', 'novelActive'));
                 if (field && item.note) tile.append(packNode('small', 'iig-entry-note', item.note));
                 tile.append(packNode('span','iig-entry-preview',[item.text, item.hair].filter(Boolean).join(' · ')));
-                if (!field && item.id === s[key]) tile.append(packNode('small','iig-entry-active',iigT('iig_ui_novelActive')));
                 cards.append(tile);
             }
             grid.replaceChildren(cards);
             status.textContent = entries.length ? '' : iigT('iig_ui_' + (query ? 'novelNoMatch' : 'novelEmpty'));
-            buttons.novelNew.disabled = s.novelLibrary.length >= 128;
+            buttons.novelNew.disabled = s.novelLibrary.length >= LIBRARY_LIMIT;
             if (buttons.novelDuplicate) buttons.novelDuplicate.disabled = buttons.novelNew.disabled;
             selection();
         }
@@ -11980,10 +12102,19 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
             library.classList.toggle('is-editing', open);
             if (!field) switcher.hidden = open;
             editor.hidden = !open; toolbar.hidden = grid.hidden = status.hidden = open;
-            if (!open) { render(); search.focus(); return; }
+            if (folders && open) folders.hidden = true;
+            if (!open) {
+                menu = '';
+                if (closeOnDone) { popup.complete(ctx.POPUP_RESULT.AFFIRMATIVE); return; }
+                render(); search.focus(); return;
+            }
             editorTitle.textContent = iigT('iig_ui_' + (copy ? 'novelDuplicate' : entry ? 'novelEdit' : 'novelNew'));
             name.value = copy ? iigT('iig_ui_novelCopyName', { name: entry.name }).slice(0, 80) : entry?.name || '';
             if (note) note.value = entry?.note || '';
+            if (folderInput) {
+                folderInput.value = entry ? entry.folder || '' : folder;
+                folderInput.nextElementSibling.replaceChildren(...folderNames().map(value => new Option(value)));
+            }
             text.value = entry?.text ?? field?.value ?? '';
             if (hair) hair.value = entry ? entry.hair || '' : slotHair?.value || '';
             fitEntryText();
@@ -12001,6 +12132,7 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
             s.novelLibrary.splice(index, 1);
             if (!field && s[key] === entry.id) s[key] = '';
             if (id === entry.id) id = '';
+            if (menu === entry.id) menu = '';
             saveSettings();
             render(); search.focus();
         }
@@ -12026,6 +12158,7 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
                 if (field) {
                     selection();
                 } else {
+                    menu = '';
                     s[key] = s[key] === id ? '' : id;
                     saveSettings();
                     render();
@@ -12033,10 +12166,42 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
                 }
                 return;
             }
+            if (target?.dataset.more) {
+                menu = menu === target.dataset.more ? '' : target.dataset.more;
+                selection();
+                return;
+            }
+            if (target && folders?.contains(target)) {
+                folder = folder === target.dataset.folder ? '' : target.dataset.folder;
+                render();
+                return;
+            }
             const action = target?.dataset.action;
             if (!action) return;
-            const actionId = field ? id : s[key];
+            const actionId = field ? id : menu;
             const entry = s.novelLibrary.find(item => item.kind === kind && item.id === actionId);
+            if (action === 'novelFolder' && entry) {
+                const open = !picker.isConnected;
+                target.setAttribute('aria-expanded', String(open));
+                if (!open) { picker.remove(); return; }
+                picker.replaceChildren(...['', ...folderNames()].map(value => {
+                    const chip = packNode('button', 'menu_button', value || iigT('iig_ui_novelFolderNone'));
+                    chip.type = 'button'; chip.dataset.action = 'novelAssign'; chip.dataset.assign = value;
+                    chip.setAttribute('aria-pressed', String((entry.folder || '') === value));
+                    return chip;
+                }));
+                actions.after(picker);
+                return;
+            }
+            if (action === 'novelAssign' && entry) {
+                if (target.dataset.assign) entry.folder = target.dataset.assign;
+                else delete entry.folder;
+                if (folder && entry.folder !== folder) folder = entry.folder || '';
+                saveSettings();
+                render();
+                buttons.novelFolder.focus();
+                return;
+            }
             if (action === 'novelFavourite' && entry) {
                 entry.favourite = !entry.favourite;
                 saveSettings();
@@ -12056,7 +12221,7 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
                 scope = getActiveRefScope();
                 clearTimeout(addedTimer);
                 grid.querySelector('.iig-entry-added')?.remove();
-                const added = packNode('small', 'iig-entry-added iig-entry-active');
+                const added = packNode('small', 'iig-entry-added');
                 added.setAttribute('role', 'status');
                 card.firstElementChild.append(added);
                 added.textContent = ' · ' + iigT('iig_ui_novelAdded');
@@ -12064,14 +12229,20 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
                 return;
             }
             if (action === 'novelNew' || action === 'novelEdit') { edit(true, action === 'novelEdit' ? entry : null); return; }
-            if (action === 'novelDuplicate' && entry && s.novelLibrary.length < 128) { edit(true, entry, true); return; }
+            if (action === 'novelDuplicate' && entry && s.novelLibrary.length < LIBRARY_LIMIT) { edit(true, entry, true); return; }
             if (action === 'novelDelete' && entry) { remove(entry); return; }
             if (action === 'novelCancel') { edit(false); return; }
             if (action === 'novelSave' && name.value.trim() && text.value.trim()) {
-                const item = editing || { kind, id: Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-') };
-                if (!editing && s.novelLibrary.length >= 128) return;
+                const item = editing || { kind, id: packsNewId() };
+                if (!editing && s.novelLibrary.length >= LIBRARY_LIMIT) return;
                 Object.assign(item, {name: name.value.trim(), text: text.value.trim()});
                 if (note) item.note = note.value.trim();
+                if (folderInput) {
+                    const typed = folderInput.value.trim();
+                    if (typed) item.folder = matchFolder(folderNames(item), typed);
+                    else delete item.folder;
+                    if (folder && item.folder !== folder) folder = item.folder || '';
+                }
                 if (hair) item.hair = hair.value.trim();
                 if (!editing) s.novelLibrary.push(item);
                 id = item.id; search.value = ''; edit(false);
@@ -12079,6 +12250,10 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null) 
             saveSettings();
         };
         render();
+        if (editStyle && kind === 'style' && selected()) {
+            closeOnDone = true;
+            startEditing = () => edit(true, selected());
+        }
         return root;
     }
 }
@@ -12345,25 +12520,32 @@ function runSlashCommand(text) {
 function bindSettingsEvents() {
     const settings = getSettings();
     bindIig(document.querySelector('.iig-settings'), 'keydown', preserveNativeButtonActivation);
-    const recorder = document.getElementById('iig_library_shortcut');
-    const clearShortcut = document.getElementById('iig_library_shortcut_clear');
-    let recording = false;
-    const showChord = () => {
-        recorder.lastElementChild.textContent = recording ? iigT('iig_ui_shortcutPress') : settings.novelLibraryShortcut || iigT('iig_ui_shortcutRecord');
-        recorder.setAttribute('aria-pressed', String(recording));
-        clearShortcut.disabled = !settings.novelLibraryShortcut;
+    const shortcuts = [['iig_library_shortcut', 'novelLibraryShortcut'], ['iig_style_shortcut', 'novelStyleShortcut']]
+        .map(([id, key]) => ({ recorder: document.getElementById(id), clear: document.getElementById(`${id}_clear`), key }));
+    let recording = '';
+    const showChords = () => {
+        for (const { recorder, clear, key } of shortcuts) {
+            recorder.lastElementChild.textContent = recording === key ? iigT('iig_ui_shortcutPress') : settings[key] || iigT('iig_ui_shortcutRecord');
+            recorder.setAttribute('aria-pressed', String(recording === key));
+            clear.disabled = !settings[key];
+        }
     };
-    showChord();
-    bindIig(recorder, 'click', () => { recording = !recording; recorder.focus(); showChord(); });
-    bindIig(recorder, 'blur', () => { recording = false; showChord(); });
-    bindIig(recorder, 'keydown', event => {
-        if (!recording || event.key === 'Tab') return;
-        event.preventDefault(); event.stopPropagation();
-        if (event.key === 'Escape') { recording = false; showChord(); return; }
-        const chord = libraryShortcutChord(event);
-        if (chord) { settings.novelLibraryShortcut = chord; recording = false; saveSettings(); showChord(); }
-    });
-    bindIig(clearShortcut, 'click', () => { settings.novelLibraryShortcut = ''; saveSettings(); showChord(); recorder.focus(); });
+    showChords();
+    for (const { recorder, clear, key } of shortcuts) {
+        bindIig(recorder, 'click', () => { recording = recording === key ? '' : key; recorder.focus(); showChords(); });
+        bindIig(recorder, 'blur', () => { if (recording === key) recording = ''; showChords(); });
+        bindIig(recorder, 'keydown', event => {
+            if (recording !== key || event.key === 'Tab') return;
+            event.preventDefault(); event.stopPropagation();
+            if (event.key === 'Escape') { recording = ''; showChords(); return; }
+            const chord = libraryShortcutChord(event);
+            if (!chord) return;
+            for (const other of shortcuts) if (settings[other.key] === chord) settings[other.key] = '';
+            settings[key] = chord; recording = ''; saveSettings(); showChords();
+        });
+        bindIig(clear, 'click', () => { settings[key] = ''; saveSettings(); showChords(); recorder.focus(); });
+    }
+    bindIig(document.getElementById('iig_library_columns'), 'change', event => { settings[LIBRARY_COLUMNS.key] = Number(event.target.value); saveSettings(); });
 
     const updateVisibility = () => {
         const apiType = settings.apiType;
@@ -12704,6 +12886,14 @@ function bindSettingsEvents() {
         saveSettings(); updateVisibility();
     });
     bindIig(document.getElementById('iig_novel_styles'), 'click', () => openNovelLibrary());
+    const libraryFile = document.getElementById('iig_library_import_file');
+    bindIig(document.getElementById('iig_library_export'), 'click', exportPromptLibrary);
+    bindIig(document.getElementById('iig_library_import'), 'click', () => libraryFile.click());
+    bindIig(libraryFile, 'change', async () => {
+        const file = libraryFile.files?.[0];
+        libraryFile.value = '';
+        if (file) await importPromptLibrary(file);
+    });
     bindIig(document.getElementById('iig_api_type'), 'change', (e) => {
         const nextApiType = e.target.value;
         const endpointInput = document.getElementById('iig_endpoint');
@@ -13398,9 +13588,10 @@ function cleanupIig() {
             const chord = libraryShortcutChord(event);
             if (!chord || event.defaultPrevented || event.target.closest?.('#iig_library_shortcut_row') || (event.target.id !== 'send_textarea' && event.target.closest?.('input,textarea,select,[contenteditable="true"]'))) return;
             const settings = getSettings();
-            if (!settings.enabled || settings.apiType !== 'novelai' || settings.novelLibraryShortcut !== chord || document.querySelector('dialog[open]')) return;
+            const editStyle = settings.novelStyleShortcut === chord;
+            if (!settings.enabled || settings.apiType !== 'novelai' || (!editStyle && settings.novelLibraryShortcut !== chord) || document.querySelector('dialog[open]')) return;
             event.preventDefault(); event.stopImmediatePropagation();
-            return openNovelLibrary();
+            return openNovelLibrary(null, null, null, editStyle);
         }, true);
         listenIig(document, 'click', _closeModelPickersOnDocumentClick);
         createSettingsUI();
