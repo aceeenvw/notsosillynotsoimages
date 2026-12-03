@@ -38,7 +38,11 @@ An image instruction can list the people in the shot in an optional `cast` field
 
 In **Prompt Library**, save styles and negative prompts separately. Pick any combination, such as a watercolor style with a negative prompt that discourages lettering. Either selection can be turned off on its own.
 
-**Require free Opus eligibility** is on by default. Each request checks your subscription before generating one normal-size image (23 steps, or 14 for Medium). V5 also requires remaining regular or already-activated extra usage. This is a preflight check, not a provider-side spending limit. Turning it off allows generation that may cost Anlas.
+**Require free Opus eligibility** is on by default. Each request checks your subscription before generating one normal-size image at 28 steps or fewer. V5 also requires remaining regular or already-activated extra usage. This is a preflight check, not a provider-side spending limit. Turning it off allows generation that may cost Anlas, and a hint shows the approximate Anlas per image.
+
+**Generation settings** holds **Steps** (up to 28 with Opus eligibility on, 50 with it off), **Prompt guidance** and **Sampler**. They follow the model's website defaults until you change them; **Reset to model defaults** returns to them. Medium stays at 14 steps.
+
+**Use Precise Reference** is off by default and costs 5 Anlas per image on every plan. Upload one reference image, pick **Character**, **Style**, **Character & Style** or (V5 only) **Outfit**, and set **Strength**. Add names to send it only when one of them is in the prompt; leave the field empty to send it every time. Removing or replacing the image deletes the old file.
 
 ## Image Packs
 

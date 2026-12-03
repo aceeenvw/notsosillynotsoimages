@@ -808,6 +808,16 @@ const defaultSettings = Object.freeze({
     novelResolution: 'normal',
     novelRatio: '1:1',
     novelRotateRatio: false,
+    novelSteps: null,
+    novelScale: null,
+    novelSampler: 'k_euler_ancestral',
+    novelPrecise: false,
+    novelPreciseMode: 'character',
+    novelPreciseStrength: 1,
+    novelPreciseFidelity: 1,
+    novelPreciseOutfit: false,
+    novelPreciseImage: '',
+    novelPreciseName: '',
     novelLibraryShortcut: '',
     novelStyleShortcut: '',
     novelLibraryColumns: 2,
@@ -4478,6 +4488,11 @@ function clearKnownRefContainers(settings, chatMetadata, filenames = null, clear
         settingsChanged = changed || settingsChanged;
         if (timestamp && container && typeof container === 'object') container.updatedAt = timestamp;
     }
+    const precise = settings.novelPreciseImage?.split('/').pop();
+    if (precise && (!filenames || filenames.has(precise)) && !exceptions.includes(precise)) {
+        settings.novelPreciseImage = '';
+        settingsChanged = true;
+    }
     const chatContainer = chatMetadata?.iig_refs;
     const chatChanged = clearRefContainerImages(chatContainer, filenames);
     if (timestamp) {
@@ -4494,6 +4509,8 @@ function applyRefFolderClear(filenames = null, clearedAt = 0, exceptions = []) {
     const context = getContext();
     const result = clearKnownRefContainers(getSettings(), context?.chatMetadata, filenames, clearedAt, exceptions);
     clearAllRefB64Cache();
+    novelPreciseCache = null;
+    renderNovelPreciseImage();
     if (result.settingsChanged) saveSettings({ sync: true });
     if (result.chatChanged) {
         try { persistIigMetadata(context); } catch (error) { iigLog('WARN', 'Reference metadata save failed:', error); }
@@ -5068,7 +5085,7 @@ async function resizePortraitFile(file, signal) {
     }
 }
 
-function resizeImageSource(src, { type = 'image/jpeg', preserve = false, signal } = {}, mime, rawBase64) {
+function resizeImageSource(src, { type = 'image/jpeg', preserve = false, signal, dim = REF_IMAGE_DIM } = {}, mime, rawBase64) {
     return new Promise((resolve, reject) => {
         throwIfSignalAborted(signal);
         const img = new Image();
@@ -5087,12 +5104,12 @@ function resizeImageSource(src, { type = 'image/jpeg', preserve = false, signal 
                 throwIfSignalAborted();
                 let w = img.width, h = img.height;
                 if (!w || !h) throw new Error('Image has no dimensions');
-                if (preserve && mime === type && w <= REF_IMAGE_DIM && h <= REF_IMAGE_DIM) {
+                if (preserve && mime === type && w <= dim && h <= dim) {
                     resolve(rawBase64);
                     return;
                 }
-                if (w > REF_IMAGE_DIM || h > REF_IMAGE_DIM) {
-                    const scale = REF_IMAGE_DIM / Math.max(w, h);
+                if (w > dim || h > dim) {
+                    const scale = dim / Math.max(w, h);
                     w = Math.max(1, Math.round(w * scale));
                     h = Math.max(1, Math.round(h * scale));
                 }
@@ -6399,6 +6416,21 @@ const NOVEL_LARGE_SIZES = Object.freeze({
 function novelResolution(settings) {
     return settings.novelOpusOnly === false && settings.novelResolution === 'large' ? 'large' : 'normal';
 }
+const NOVEL_SAMPLERS = Object.freeze({
+    k_euler_ancestral: 'Euler Ancestral', k_euler: 'Euler', k_dpmpp_2s_ancestral: 'DPM++ 2S Ancestral',
+    k_dpmpp_2m_sde: 'DPM++ 2M SDE', k_dpmpp_2m: 'DPM++ 2M', k_dpmpp_sde: 'DPM++ SDE',
+});
+/** Empty steps/scale follow the model defaults, as on the website. */
+function novelSampling(settings) {
+    const model = directNovelModel(settings.novelModel);
+    const [steps, scale] = model === NOVEL_MEDIUM ? [14, 4] : model.startsWith('nai-diffusion-5-') ? [28, 4] : [23, 5];
+    const pick = (value, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : fallback;
+    return {
+        steps: model === NOVEL_MEDIUM ? steps : Math.max(1, Math.round(pick(settings.novelSteps, settings.novelOpusOnly === false ? 50 : 28, steps))),
+        scale: pick(settings.novelScale, 10, scale),
+        sampler: Object.hasOwn(NOVEL_SAMPLERS, settings.novelSampler) ? settings.novelSampler : defaultSettings.novelSampler,
+    };
+}
 let novelRatioIndex = 0;
 let novelRatioRevision = 0;
 
@@ -6407,16 +6439,108 @@ function effectiveNovelRatio(settings) {
     return Object.hasOwn(NOVEL_SIZES, settings.novelRatio) ? settings.novelRatio : '1:1';
 }
 
+function novelImageSize(settings) {
+    return (novelResolution(settings) === 'large' ? NOVEL_LARGE_SIZES : NOVEL_SIZES)[effectiveNovelRatio(settings)];
+}
+
+/** Client-side estimate (NovelAI's published formula); the server bill is final. */
+function renderNovelCost() {
+    const hint = document.getElementById('iig_novel_cost');
+    if (!hint) return;
+    const settings = getSettings();
+    const [width, height] = novelImageSize(settings);
+    const pixels = width * height;
+    const { steps } = novelSampling(settings);
+    const base = Math.max(Math.ceil(2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * steps), 2);
+    const cost = Math.ceil(base * (directNovelModel(settings.novelModel).startsWith('nai-diffusion-5-') ? 1.5 : 1));
+    const opusFree = pixels <= 1048576 && steps <= 28;
+    const parts = [];
+    if (settings.novelOpusOnly === false) parts.push(iigT(opusFree ? 'iig_ui_novelCostFree' : 'iig_ui_novelCost', { cost }));
+    if (settings.novelPrecise) parts.push(iigT('iig_ui_novelCostPrecise'));
+    hint.textContent = parts.join(' ');
+    hint.classList.toggle('iig-hidden', !parts.length);
+}
+
+const NOVEL_PRECISE_MODES = Object.freeze({ character: 'novelModeCharacter', style: 'novelModeStyle', 'character&style': 'novelModeBoth', costume: 'novelModeOutfit' });
+
+const novelUnit = value => Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
+
+/** Outfit is V5-only; anything unknown falls back to Character. */
+function novelPreciseMode(settings, v5) {
+    const mode = settings.novelPreciseMode;
+    return Object.hasOwn(NOVEL_PRECISE_MODES, mode) && (v5 || mode !== 'costume') ? mode : 'character';
+}
+
+function renderNovelPreciseImage() {
+    const wrap = document.querySelector('#iig_novel_precise_image .iig-ref-thumb-wrap');
+    if (!wrap) return;
+    const path = getSettings().novelPreciseImage;
+    wrap.querySelector('img').src = path || '';
+    wrap.classList.toggle('has-image', !!path);
+}
+
+function novelPreciseCaption(mode, outfit, v5) {
+    if (!v5) return mode;
+    if (mode === 'character' && outfit) return 'character_mainoutfit';
+    if (mode === 'character&style' && !outfit) return 'character&style_anyoutfit';
+    return mode;
+}
+
+/** Closest V5 bucket by aspect ratio: 64 px steps, about one megapixel. */
+function novelV5ReferenceSize(width, height) {
+    const ratio = Math.log(Math.min(width, height) / Math.max(width, height));
+    let best = [1024, 1024], diff = Math.abs(ratio);
+    for (let long = 1088; long <= 4096; long += 64) {
+        const short = Math.floor(1048576 / long / 64) * 64;
+        const next = Math.abs(Math.log(short / long) - ratio);
+        if (next < diff) { diff = next; best = [short, long]; }
+    }
+    return height > width ? best : [best[1], best[0]];
+}
+
+let novelPreciseCache = null;
+
+/** V4.5 pads to black, V5 center-crops. Prepared at generation time; one image is cached. */
+async function prepareNovelPrecise(path, v5) {
+    const id = `${v5}:${path}`;
+    if (novelPreciseCache?.id === id) return novelPreciseCache.value;
+    const raw = await loadRefImageAsBase64(path);
+    if (!raw) return null;
+    const bitmap = await waitIig(createImageBitmap(base64ToImageBlob(raw).blob));
+    const canvas = document.createElement('canvas');
+    try {
+        const { width, height } = bitmap;
+        const ratio = width / height;
+        [canvas.width, canvas.height] = v5 ? novelV5ReferenceSize(width, height)
+            : [[1024, 1536], [1536, 1024], [1472, 1472]].reduce((a, b) => Math.abs(b[0] / b[1] - ratio) < Math.abs(a[0] / a[1] - ratio) ? b : a);
+        const scale = (v5 ? Math.max : Math.min)(canvas.width / width, canvas.height / height);
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#000';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, (canvas.width - width * scale) / 2, (canvas.height - height * scale) / 2, width * scale, height * scale);
+        const blob = await waitIig(new Promise((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Reference encode failed')), 'image/png')));
+        const value = v5
+            ? { blob, key: Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('') }
+            : { base64: await readIigBase64(blob) };
+        novelPreciseCache = { id, value };
+        return value;
+    } finally {
+        bitmap.close();
+        canvas.width = canvas.height = 0;
+    }
+}
+
 async function novelRequest(endpoint, path, token, signal, body) {
     if (!/^https?:\/\//i.test(endpoint) || validateEndpointShape(endpoint)) throw new Error(iigT('iig_endpointBaseOnly'));
     const response = await robustFetch(`${endpoint}/${path}`, {
         method: body ? 'POST' : 'GET', signal, credentials: 'omit', redirect: 'error',
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body && { 'Content-Type': 'application/json' }) },
-        ...(body && { body: JSON.stringify(body) }),
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body && !(body instanceof FormData) && { 'Content-Type': 'application/json' }) },
+        ...(body && { body: body instanceof FormData ? body : JSON.stringify(body) }),
     }, body ? FETCH_TIMEOUT : 20000);
     if (!response.ok) {
+        const detail = await response.json().then(error => typeof error?.message === 'string' ? ` · ${error.message.slice(0, 200)}` : '', () => '');
         response.iigDiscard?.();
-        throw Object.assign(new Error(`NovelAI: HTTP ${response.status}`), { novelAccountBlocked: [401, 402, 403].includes(response.status) });
+        throw Object.assign(new Error(`NovelAI: HTTP ${response.status}${detail}`), { novelAccountBlocked: [401, 402, 403].includes(response.status) });
     }
     return response.json();
 }
@@ -6444,15 +6568,15 @@ async function generateDirectNovel(prompt, style, options, settings) {
     const negative = medium ? NOVEL_MEDIUM_UC : settings.novelLibrary?.find(item => item.kind === 'negative' && item.id === settings.novelNegativeId)?.text || '';
     const checkSettings = () => {
         const live = getSettings();
-        if (!live.enabled || live.apiType !== 'novelai' || live.novelToken !== token || getEffectiveEndpoint(live) !== endpoint || live.novelOpusOnly !== settings.novelOpusOnly) {
+        if (!live.enabled || live.apiType !== 'novelai' || live.novelToken !== token || getEffectiveEndpoint(live) !== endpoint || live.novelOpusOnly !== settings.novelOpusOnly || live.novelPrecise !== settings.novelPrecise || live.novelPreciseImage !== settings.novelPreciseImage) {
             throw new DOMException('NovelAI settings changed', 'AbortError');
         }
     };
     return runNovelJob(options, async () => {
         checkSettings();
         const revision = novelRatioRevision;
-        const sizes = novelResolution(settings) === 'large' ? NOVEL_LARGE_SIZES : NOVEL_SIZES;
-        const [width,height] = sizes[effectiveNovelRatio(settings)];
+        const [width,height] = novelImageSize(settings);
+        const { steps, scale, sampler } = novelSampling(settings);
         if (settings.novelOpusOnly !== false) {
             const account = await novelRequest(endpoint, 'user/subscription', token, options.signal).catch(error => {
                 throwIfSignalAborted(options.signal);
@@ -6471,18 +6595,42 @@ async function generateDirectNovel(prompt, style, options, settings) {
         throwIfSignalAborted(options.signal);
         options.assertCurrent();
         checkSettings();
+        const mode = novelPreciseMode(settings, v5);
+        // A named reference waits for its name in the scene; an unnamed one always goes.
+        const preciseName = settings.novelPreciseName?.trim();
+        const reference = settings.novelPrecise && settings.novelPreciseImage
+            && (!preciseName || nameMatchesPrompt(preciseName, [prompt, ...(options.cast || []).map(person => person.name)].join(', ')))
+            ? await prepareNovelPrecise(settings.novelPreciseImage, v5)
+            : null;
+        throwIfSignalAborted(options.signal);
         const captions = texts => texts.map(char_caption => ({ char_caption, centers: [{ x: 0.5, y: 0.5 }] }));
-        const data = await novelRequest(endpoint, 'ai/generate-image', token, options.signal, {
+        const request = {
             action: 'generate', input: scene,
             model,
-            parameters: { params_version: 3, width, height, n_samples: 1, steps: medium ? 14 : 23, scale: 5,
-                seed: crypto.getRandomValues(new Uint32Array(1))[0], sampler: 'k_euler_ancestral',
+            parameters: { params_version: 3, width, height, n_samples: 1, steps, scale,
+                seed: crypto.getRandomValues(new Uint32Array(1))[0], sampler,
                 ...(v5 ? { ucPreset: medium ? 0 : 3, qualityToggle: false } : { noise_schedule: 'karras' }),
                 negative_prompt: negative, use_coords: false,
                 v4_prompt: { caption: { base_caption: scene, char_captions: captions(descriptions) }, use_coords: false, use_order: true },
                 v4_negative_prompt: { caption: { base_caption: negative, char_captions: captions(descriptions.map(() => '')) } },
+                ...(reference && {
+                    [v5 ? 'director_reference_images_cached' : 'director_reference_images']: [v5 ? { cache_secret_key: reference.key, data: 'director_ref_0' } : reference.base64],
+                    director_reference_descriptions: [{ caption: { base_caption: novelPreciseCaption(mode, settings.novelPreciseOutfit, v5), char_captions: [] }, legacy_uc: false }],
+                    director_reference_information_extracted: [1],
+                    director_reference_strength_values: [novelUnit(settings.novelPreciseStrength)],
+                    director_reference_secondary_strength_values: [v5 ? 0 : 1 - novelUnit(settings.novelPreciseFidelity)],
+                    normalize_reference_strength_multiple: true,
+                }),
             },
-        });
+        };
+        // V5 takes reference images as multipart parts, like the website.
+        let body = request;
+        if (v5 && reference) {
+            body = new FormData();
+            body.append('request', new Blob([JSON.stringify(request)], { type: 'application/json' }), 'blob');
+            body.append('director_ref_0', reference.blob, 'blob');
+        }
+        const data = await novelRequest(endpoint, 'ai/generate-image', token, options.signal, body);
         const image = data?.images?.[0]?.image;
         if (typeof image !== 'string' || !image.startsWith('iVBORw0KGgo')) throw new Error(iigT('iig_ui_novelNoImage'));
         throwIfSignalAborted(options.signal);
@@ -6490,6 +6638,7 @@ async function generateDirectNovel(prompt, style, options, settings) {
             novelRatioIndex = (novelRatioIndex + 1) % novelRatios.length;
             const picker = document.getElementById('iig_novel_ratio');
             if (picker) picker.value = novelRatios[novelRatioIndex];
+            renderNovelCost();
         }
         return `data:image/png;base64,${image}`;
     });
@@ -8609,6 +8758,12 @@ const IIG_UI_I18N = {
         styleShortcut: 'Active style shortcut', libraryColumns: 'Library columns', libraryOptions: 'Library Options', libraryOptionsSubtitle: 'Columns, export and import',
         novelResolution: 'Resolution', novelNormal: 'Normal', novelLarge: 'Large (uses Anlas)',
         novelRotateRatio: 'Rotate aspect ratio',
+        novelGeneration: 'Generation settings', novelGenerationSubtitle: 'Steps, guidance and sampler', novelSteps: 'Steps', novelScale: 'Prompt guidance', novelSampler: 'Sampler',
+        novelSamplerHint: 'Leave on Euler Ancestral if unsure.', novelResetDefaults: 'Reset to model defaults',
+        novelCost: '≈ {cost} Anlas/image on every plan (Large size or over 28 steps).', novelCostFree: 'Free on Opus at these settings, ≈ {cost} Anlas/image on other plans.', novelCostPrecise: 'Precise Reference adds 5 Anlas/image on every plan.',
+        novelPrecise: 'Use Precise Reference', novelPreciseConfirm: 'Confirm turning it on? (5 Anlas/image)', novelPreciseTitle: 'Precise Reference', novelPreciseSubtitle: 'Type, strength and image',
+        novelPreciseMode: 'Reference type', novelModeCharacter: 'Character', novelModeStyle: 'Style', novelModeBoth: 'Character & Style', novelModeOutfit: 'Outfit',
+        novelPreciseNameHint: 'Sent when one of these names is in the prompt. Leave empty to always send.', novelStrength: 'Strength', novelFidelity: 'Fidelity', novelPreferOutfit: 'Prefer same outfit', novelPreciseImage: 'Reference image',
         novelProtect: 'Require free Opus eligibility', novelPeople: 'Character Descriptions', novelAppearance: 'Appearance',
         novelHair: 'Default hairstyle', novelHairExample: 'e.g. hair down, side part', novelHairHint: 'Used unless the scene sets another hairstyle. Keep hair color, length and texture in Appearance.',
         novelLibrary: 'Description library', novelNew: 'New entry', novelSave: 'Save entry', novelDelete: 'Delete entry', novelDeleteConfirm: 'Delete "{name}"? This can’t be undone.', novelDuplicate: 'Duplicate entry', novelCopyName: '{name} copy', novelName: 'Entry name', novelNote: 'Note', novelClearSlot: 'Clear slot',
@@ -8807,6 +8962,12 @@ const IIG_UI_I18N = {
         styleShortcut: 'Сочетание клавиш для активного стиля', libraryColumns: 'Колонки библиотеки', libraryOptions: 'Настройки библиотеки', libraryOptionsSubtitle: 'Колонки, экспорт и импорт',
         novelResolution: 'Разрешение', novelNormal: 'Обычное', novelLarge: 'Большое (расходует Anlas)',
         novelRotateRatio: 'Чередовать соотношения сторон',
+        novelGeneration: 'Настройки генерации', novelGenerationSubtitle: 'Шаги, следование промпту и сэмплер', novelSteps: 'Шаги', novelScale: 'Следование промпту', novelSampler: 'Сэмплер',
+        novelSamplerHint: 'Если не уверены, оставьте Euler Ancestral.', novelResetDefaults: 'Сбросить к настройкам модели',
+        novelCost: '≈ {cost} Anlas за изображение на любом тарифе (большой размер или больше 28 шагов).', novelCostFree: 'Бесплатно на Opus при этих настройках, ≈ {cost} Anlas за изображение на других тарифах.', novelCostPrecise: 'Precise Reference добавляет 5 Anlas за изображение на любом тарифе.',
+        novelPrecise: 'Использовать Precise Reference', novelPreciseConfirm: 'Включить? (5 Anlas за изображение)', novelPreciseTitle: 'Precise Reference', novelPreciseSubtitle: 'Тип, сила и изображение',
+        novelPreciseMode: 'Тип референса', novelModeCharacter: 'Персонаж', novelModeStyle: 'Стиль', novelModeBoth: 'Персонаж и стиль', novelModeOutfit: 'Одежда',
+        novelPreciseNameHint: 'Отправляется, когда одно из имён есть в промпте. Оставьте пустым, чтобы отправлять всегда.', novelStrength: 'Сила', novelFidelity: 'Точность', novelPreferOutfit: 'Сохранять ту же одежду', novelPreciseImage: 'Изображение-референс',
         novelProtect: 'Только бесплатные генерации Opus', novelPeople: 'Описания персонажей', novelAppearance: 'Внешность',
         novelHair: 'Обычная причёска', novelHairExample: 'например, hair down, side part', novelHairHint: 'Используется, если в сцене не задана другая причёска. Цвет, длину и текстуру волос указывайте во «Внешности».',
         novelLibrary: 'Библиотека описаний', novelNew: 'Новая запись', novelSave: 'Сохранить запись', novelDelete: 'Удалить запись', novelDeleteConfirm: 'Удалить «{name}»? Это действие нельзя отменить.', novelDuplicate: 'Дублировать запись', novelCopyName: '{name} (копия)', novelName: 'Название', novelNote: 'Заметка', novelClearSlot: 'Очистить слот',
@@ -9051,6 +9212,45 @@ function createSettingsUI() {
                             <label><span data-i18n="iig_ui_novelRatio">Aspect ratio</span><select id="iig_novel_ratio">${Object.keys(NOVEL_SIZES).map(r => `<option>${r}</option>`).join('')}</select></label>
                             <label class="checkbox_label"><input type="checkbox" id="iig_novel_rotate_ratio"><span data-i18n="iig_ui_novelRotateRatio">Rotate aspect ratio</span></label>
                             <label class="checkbox_label"><input type="checkbox" id="iig_novel_protect"><span data-i18n="iig_ui_novelProtect">Require free Opus eligibility</span></label>
+                            <label class="checkbox_label"><input type="checkbox" id="iig_novel_precise"><span data-i18n="iig_ui_novelPrecise">Use Precise Reference</span></label>
+                            <p class="hint iig-hidden" id="iig_novel_cost"></p>
+                            <details class="iig-ref-options iig-hidden" id="iig_novel_precise_options" open>
+                                <summary>
+                                    <span class="iig-ref-options-title"><i class="fa-solid fa-crosshairs"></i> <span data-i18n="iig_ui_novelPreciseTitle">Precise Reference</span></span>
+                                    <span class="iig-ref-options-subtitle" data-i18n="iig_ui_novelPreciseSubtitle">Type, strength and image</span>
+                                </summary>
+                                <div class="iig-ref-options-body">
+                                    <label><span data-i18n="iig_ui_novelPreciseMode">Reference type</span><select id="iig_novel_precise_mode">${Object.entries(NOVEL_PRECISE_MODES).map(([mode, key]) => `<option value="${escapeAttr(mode)}" data-i18n="iig_ui_${key}">${iigT(`iig_ui_${key}`)}</option>`).join('')}</select></label>
+                                    <label><span class="iig-novel-range"><span data-i18n="iig_ui_novelStrength">Strength</span><output id="iig_novel_precise_strength_value"></output></span><input type="range" id="iig_novel_precise_strength" min="0" max="1" step="0.05"></label>
+                                    <label id="iig_novel_precise_fidelity_row"><span class="iig-novel-range"><span data-i18n="iig_ui_novelFidelity">Fidelity</span><output id="iig_novel_precise_fidelity_value"></output></span><input type="range" id="iig_novel_precise_fidelity" min="0" max="1" step="0.05"></label>
+                                    <label class="checkbox_label" id="iig_novel_precise_outfit_row"><input type="checkbox" id="iig_novel_precise_outfit"><span data-i18n="iig_ui_novelPreferOutfit">Prefer same outfit</span></label>
+                                    <div id="iig_novel_precise_image" class="iig-novel-precise-image">
+                                        <span class="iig-ref-label" data-i18n="iig_ui_novelPreciseImage">Reference image</span>
+                                        <div class="iig-ref-thumb-wrap">
+                                            <img src="" alt="" class="iig-ref-thumb">
+                                            <div class="iig-ref-empty-icon"><i class="fa-solid fa-image"></i></div>
+                                            <button type="button" class="iig-ref-upload-overlay" title="Upload photo" aria-label="Upload photo" data-i18n="[title]iig_ui_uploadPhoto;[aria-label]iig_ui_uploadPhoto"><i class="fa-solid fa-camera" aria-hidden="true"></i></button>
+                                            <input type="file" accept="image/*" class="iig-ref-file-input" hidden>
+                                        </div>
+                                        <input type="text" id="iig_novel_precise_name" class="text_pole iig-ref-name" placeholder="Name(s), comma-separated" aria-label="Name(s), comma-separated" data-i18n="[placeholder]iig_ui_namesPlaceholder;[aria-label]iig_ui_namesPlaceholder">
+                                        <p class="hint" data-i18n="iig_ui_novelPreciseNameHint">Sent when one of these names is in the prompt. Leave empty to always send.</p>
+                                        <button type="button" class="menu_button iig-ref-delete-btn"><i class="fa-solid fa-trash-can" aria-hidden="true"></i><span data-i18n="iig_ui_remove">Remove</span></button>
+                                    </div>
+                                </div>
+                            </details>
+                            <details class="iig-ref-options">
+                                <summary>
+                                    <span class="iig-ref-options-title"><i class="fa-solid fa-sliders"></i> <span data-i18n="iig_ui_novelGeneration">Generation settings</span></span>
+                                    <span class="iig-ref-options-subtitle" data-i18n="iig_ui_novelGenerationSubtitle">Steps, guidance and sampler</span>
+                                </summary>
+                                <div class="iig-ref-options-body">
+                                    <label><span class="iig-novel-range"><span data-i18n="iig_ui_novelSteps">Steps</span><output id="iig_novel_steps_value"></output></span><input type="range" id="iig_novel_steps" min="1" max="28" step="1"></label>
+                                    <label><span class="iig-novel-range"><span data-i18n="iig_ui_novelScale">Prompt guidance</span><output id="iig_novel_scale_value"></output></span><input type="range" id="iig_novel_scale" min="0" max="10" step="0.1"></label>
+                                    <label><span data-i18n="iig_ui_novelSampler">Sampler</span><select id="iig_novel_sampler">${Object.entries(NOVEL_SAMPLERS).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+                                    <p class="hint" data-i18n="iig_ui_novelSamplerHint">Leave on Euler Ancestral if unsure.</p>
+                                    <div class="iig-maintenance-row"><button type="button" id="iig_novel_reset" class="menu_button iig-maint-btn"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span data-i18n="iig_ui_novelResetDefaults">Reset to model defaults</span></button></div>
+                                </div>
+                            </details>
                             <button type="button" id="iig_novel_styles" class="menu_button"><i class="fa-solid fa-palette" aria-hidden="true"></i><span data-i18n="iig_ui_novelPromptLibrary">Prompt Library</span></button>
                             <details class="iig-ref-options">
                                 <summary>
@@ -12547,6 +12747,34 @@ function bindSettingsEvents() {
     }
     bindIig(document.getElementById('iig_library_columns'), 'change', event => { settings[LIBRARY_COLUMNS.key] = Number(event.target.value); saveSettings(); });
 
+    const syncNovelOptions = () => {
+        const byId = id => document.getElementById(id);
+        const { steps, scale, sampler } = novelSampling(settings);
+        const model = directNovelModel(settings.novelModel), v5 = model.startsWith('nai-diffusion-5-');
+        const stepsInput = byId('iig_novel_steps');
+        stepsInput.max = settings.novelOpusOnly === false ? '50' : '28';
+        stepsInput.disabled = model === NOVEL_MEDIUM;
+        stepsInput.value = byId('iig_novel_steps_value').value = String(steps);
+        byId('iig_novel_scale').value = String(scale);
+        byId('iig_novel_scale_value').value = scale.toFixed(1);
+        byId('iig_novel_sampler').value = sampler;
+        const mode = novelPreciseMode(settings, v5);
+        byId('iig_novel_precise').checked = settings.novelPrecise;
+        byId('iig_novel_precise_options').classList.toggle('iig-hidden', !settings.novelPrecise);
+        const outfit = byId('iig_novel_precise_mode').querySelector('[value="costume"]');
+        outfit.hidden = outfit.disabled = !v5;
+        byId('iig_novel_precise_mode').value = mode;
+        byId('iig_novel_precise_name').value = settings.novelPreciseName;
+        byId('iig_novel_precise_fidelity_row').classList.toggle('iig-hidden', v5);
+        byId('iig_novel_precise_outfit_row').classList.toggle('iig-hidden', !v5 || !['character', 'character&style'].includes(mode));
+        byId('iig_novel_precise_outfit').checked = settings.novelPreciseOutfit;
+        for (const [id, key] of [['iig_novel_precise_strength', 'novelPreciseStrength'], ['iig_novel_precise_fidelity', 'novelPreciseFidelity']]) {
+            byId(id).value = byId(`${id}_value`).value = novelUnit(settings[key]).toFixed(2);
+        }
+        renderNovelPreciseImage();
+        renderNovelCost();
+    };
+
     const updateVisibility = () => {
         const apiType = settings.apiType;
         const isNaistera = apiType === 'naistera';
@@ -12574,6 +12802,7 @@ function bindSettingsEvents() {
             byId('iig_novel_protect').checked = settings.novelOpusOnly !== false;
             byId('iig_novel_resolution').value = novelResolution(settings);
             byId('iig_novel_resolution').disabled = settings.novelOpusOnly !== false;
+            syncNovelOptions();
         }
 
         document.getElementById('iig_naistera_hint')?.classList.toggle('iig-hidden', !isNaistera);
@@ -12868,6 +13097,61 @@ function bindSettingsEvents() {
         novelRatioRevision++;
         if (settings.novelRotateRatio) novelRatioIndex = novelRatios.indexOf(e.target.value);
         else { settings.novelRatio = e.target.value; saveSettings(); }
+        renderNovelCost();
+    });
+    for (const [id, key] of [['iig_novel_steps', 'novelSteps'], ['iig_novel_scale', 'novelScale'], ['iig_novel_precise_strength', 'novelPreciseStrength'], ['iig_novel_precise_fidelity', 'novelPreciseFidelity']]) {
+        bindIig(document.getElementById(id), 'input', e => { settings[key] = Number(e.target.value); syncNovelOptions(); });
+        bindIig(document.getElementById(id), 'change', () => saveSettings());
+    }
+    bindIig(document.getElementById('iig_novel_sampler'), 'change', e => { settings.novelSampler = e.target.value; saveSettings(); });
+    bindIig(document.getElementById('iig_novel_precise'), 'change', async e => {
+        const on = e.target.checked;
+        if (on && !await showIigConfirm(sanitizeForHtml(iigT('iig_ui_novelPreciseTitle')), `<p>${sanitizeForHtml(iigT('iig_ui_novelPreciseConfirm'))}</p>`)) {
+            e.target.checked = false;
+            return;
+        }
+        settings.novelPrecise = on;
+        saveSettings(); syncNovelOptions();
+    });
+    bindIig(document.getElementById('iig_novel_precise_mode'), 'change', e => {
+        settings.novelPreciseMode = e.target.value;
+        settings.novelPreciseOutfit = e.target.value === 'character&style';
+        saveSettings(); syncNovelOptions();
+    });
+    bindIig(document.getElementById('iig_novel_precise_name'), 'input', e => { settings.novelPreciseName = e.target.value; saveSettings(); });
+    bindIig(document.getElementById('iig_novel_precise_outfit'), 'change', e => { settings.novelPreciseOutfit = e.target.checked; saveSettings(); });
+    const preciseBox = document.getElementById('iig_novel_precise_image');
+    const preciseFile = preciseBox.querySelector('.iig-ref-file-input');
+    const replacePreciseImage = path => {
+        const previous = settings.novelPreciseImage;
+        settings.novelPreciseImage = path;
+        saveSettings(); renderNovelPreciseImage(); markRefStorageUsageStale();
+        if (previous && previous !== path) {
+            invalidateRefB64Cache(previous);
+            novelPreciseCache = null;
+            trackIigTask(deleteRefFileOnServer(previous));
+        }
+    };
+    bindIig(preciseBox.querySelector('.iig-ref-upload-overlay'), 'click', () => { if (!_refFolderClearInProgress) preciseFile.click(); });
+    bindIig(preciseFile, 'change', async () => {
+        const file = preciseFile.files?.[0];
+        preciseFile.value = '';
+        if (!file || _refFolderClearInProgress) return;
+        try {
+            const path = await saveRefImageToFile(await resizeBase64Image(await readIigBase64(file), { dim: 1536 }), 'precise');
+            // A folder clear that started mid-upload must not leave this file behind.
+            if (_refFolderClearInProgress || _iigDisposed) trackIigTask(deleteRefFileOnServer(path));
+            else replacePreciseImage(path);
+        } catch (error) {
+            if (_iigDisposed || error?.name === 'AbortError') return;
+            toastr.error(sanitizeForHtml(iigT('iig_photoUploadFailed', { error: iigErrorText(error) })), sanitizeForHtml(iigT('iig_title')), { escapeHtml: false });
+        }
+    });
+    bindIig(preciseBox.querySelector('.iig-ref-delete-btn'), 'click', () => { if (!_refFolderClearInProgress && settings.novelPreciseImage) replacePreciseImage(''); });
+    bindIig(document.getElementById('iig_novel_reset'), 'click', () => {
+        settings.novelSteps = settings.novelScale = null;
+        settings.novelSampler = defaultSettings.novelSampler;
+        saveSettings(); syncNovelOptions();
     });
     bindIig(document.getElementById('iig_novel_rotate_ratio'), 'change', e => {
         settings.novelRotateRatio = e.target.checked;
@@ -12878,7 +13162,7 @@ function bindSettingsEvents() {
     });
     bindIig(document.getElementById('iig_novel_resolution'), 'change', e => {
         settings.novelResolution = settings.novelOpusOnly === false && e.target.value === 'large' ? 'large' : 'normal';
-        saveSettings();
+        saveSettings(); renderNovelCost();
     });
     bindIig(document.getElementById('iig_novel_protect'), 'change', e => {
         settings.novelOpusOnly = e.target.checked;
