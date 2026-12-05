@@ -2892,10 +2892,26 @@ function beginPromptModelCapture(type, dryRun) {
     };
 }
 
+/** Pocket Tweaks' chat OOC is meant for the reply only, so image requests drop it. */
+function withoutChatOoc(messages) {
+    const context = getContext();
+    const raw = context?.extensionPrompts?.['ooc-inject:chat']?.value?.trim();
+    const text = raw && String(context.substituteParams?.(raw) ?? raw).trim();
+    if (!text) return messages;
+    // ST may merge it with other injections at the same depth, one per line.
+    const index = messages.findLastIndex(message => message?.role === 'user' && typeof message.content === 'string' && message.content.includes(text));
+    if (index < 0) return messages;
+    const content = messages[index].content;
+    const rest = (content.includes(`\n${text}`) ? content.replace(`\n${text}`, '') : content.replace(text, '')).trim();
+    if (rest) messages[index] = { ...messages[index], content: rest };
+    else messages.splice(index, 1);
+    return messages;
+}
+
 function capturePromptModelContext(data) {
     if (!_promptModelGeneration || data?.dryRun || !Array.isArray(data?.chat)) return;
     try {
-        _promptModelGeneration.chat = structuredClone(data.chat);
+        _promptModelGeneration.chat = withoutChatOoc(structuredClone(data.chat));
     } catch (error) {
         iigLog('WARN', 'Prompt context capture failed:', error.message);
     }
