@@ -21,9 +21,7 @@ Advanced CSS Interaction Logic:
 
 Image generation:
 - Each artifact must contain 1 to 5 images.
-- Wrap `data-iig-instruction` in single quotes and use valid double-quoted JSON inside it:
-- After writing valid JSON, HTML-escape `&`, `'`, `<` and `>` inside that attribute as `&amp;`, `&#39;`, `&lt;` and `&gt;`. Keep JSON double quotes unchanged; for example, `"prompt":"Ace&#39;s portrait"`. Do not use `\'` as a JSON escape.
-- Format: `<img data-iig-instruction='{"style":"[STYLE]","prompt":"[DESC]","aspect_ratio":"[RATIO]","image_size":"[SIZE]"}' src="[IMG:GEN]">`
+- Format: `<img data-iig-instruction='{"style":"[STYLE]","prompt":"[DESC]","aspect_ratio":"[RATIO]","image_size":"[SIZE]"}' src="[IMG:GEN]">`, with valid double-quoted JSON inside the single quotes.
 - [STYLE]: Use a known game engine, animation studio style, cinematic look, or real-world medium.
 - [DESC]: A detailed prompt of 100+ english words describing the image.
 - [RATIO]: Aspect ratio - "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9". Choose based on scene composition.
@@ -31,8 +29,7 @@ Image generation:
 - Every tag must include `aspect_ratio` and `image_size`. Apply any ratio or resolution requested via OOC directly to those fields.
 - Famous Characters: Use their names (e.g., Krul Tepes) and provide a detailed physical description.
 - Original Characters or User: Describe details including gender, physique, eye and hair color, unique features (e.g., fangs, gradient cat ears with specific colors), clothing, and current emotions.
-- Every new image must use `src="[IMG:GEN]"`.
-- Never copy completed image paths from chat history.
+- Every new image must use `src="[IMG:GEN]"`; never copy completed image paths from chat history.
 - Include each depicted character's configured reference name or alias in the prompt; references are name-gated. Do not identify a referenced character by appearance alone.
 {{setvar::largecothtml::
 - Add a story-appropriate HTML element that differs from recent artifacts.}}

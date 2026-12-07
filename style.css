@@ -2064,8 +2064,6 @@
 
 .iig-action-btn:focus-visible {
     opacity: 1;
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
     transform: scale(1);
     pointer-events: auto;
     outline: 2px solid var(--SmartThemeQuoteColor);
@@ -2122,8 +2120,6 @@
 
 .iig-image-wrapper.iig-actions-visible .iig-action-btn {
     opacity: 1;
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
     transform: scale(1);
     pointer-events: auto;
 }
@@ -2131,10 +2127,16 @@
 .iig-image-wrapper .iig-action-btn:disabled {
     cursor: wait;
     opacity: 0.58;
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
     transform: scale(0.96);
     pointer-events: none;
+}
+
+/* Blur only shown buttons. */
+.iig-action-btn:focus-visible,
+.iig-image-wrapper.iig-actions-visible .iig-action-btn,
+.iig-image-wrapper .iig-action-btn:disabled {
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
 }
 
 /* Touch devices: slightly larger targets */
@@ -2678,7 +2680,7 @@ button.iig-regenerate-btn {
 .iig-entry-toolbar input { flex: 1 1 12rem; min-width: 0; margin: 0; }
 :is(.iig-entry-actions .menu_button, .iig-entry-more) { display: inline-grid; place-items: center; width: 30px; min-height: 30px; margin: 0; padding: 0; border-radius: 8px; font-size: .8rem; }
 :is(.iig-entry-actions, .iig-entry-more) .iig-packs-btn-label { display: none; }
-/* At most --iig-library-columns columns; fewer when a card would drop below 15rem. Touch screens use the exact count. */
+/* Up to --iig-library-columns, fewer if cards drop below 15rem; touch uses the exact count. */
 .iig-entry-grid { --iig-columns: var(--iig-library-columns, 2); display: grid; align-items: start; grid-template-columns: repeat(auto-fill, minmax(max(min(100%, 15rem), calc((100% - (var(--iig-columns) - 1) * 10px) / var(--iig-columns))), 1fr)); gap: 10px; }
 .iig-entry-folders { display: flex; gap: 6px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; padding-block-end: 2px; }
 .iig-entry-folder-pick { position: relative; z-index: 1; display: flex; flex-wrap: wrap; flex-basis: 100%; gap: 6px; }
@@ -2689,7 +2691,7 @@ button.iig-regenerate-btn {
 .iig-entry-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .iig-entry-card { display: flex; align-items: baseline; gap: 6px; flex: 1 1 7em; min-width: 0; padding: 0; text-align: start; overflow-wrap: anywhere; cursor: pointer; font: inherit; color: inherit; background: transparent; border: 0; }
 .iig-entry-card > strong { flex: 1 1 auto; min-width: 0; }
-/* Keep ⋯ beside the name in narrow cards; the action row and folder picker take their own lines. */
+/* ⋯ stays beside the name; actions and the folder picker wrap below. */
 .iig-prompt-library:not(.iig-description-library) .iig-entry-card { flex-basis: 0; }
 .iig-prompt-library:not(.iig-description-library) .iig-card-actions { flex-basis: 100%; }
 .iig-entry-folder { position: relative; z-index: 1; flex: 0 0 auto; max-width: min(8em, 45%); padding: 1px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .75em; border: 1px solid var(--iig-packs-border); border-radius: 999px; opacity: .85; }

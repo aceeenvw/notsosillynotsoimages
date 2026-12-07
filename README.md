@@ -33,10 +33,10 @@ An image instruction can list the people in the shot in an optional `cast` field
 
 ```json
 {"prompt":"1girl, 1boy, cowboy shot, standing under umbrella, snowy forest, blue hour",
- "cast":[{"name":"Mira","tags":"looking up, black coat","hair":"low ponytail"},{"name":"Ace","tags":"holding umbrella, black long coat"}]}
+ "cast":[{"name":"Isa","tags":"looking up, black coat","hair":"low ponytail"},{"name":"Ace","tags":"holding umbrella, black long coat"}]}
 ```
 
-In **Prompt Library**, save styles and negative prompts separately. Pick any combination, such as a watercolor style with a negative prompt that discourages lettering. Either selection can be turned off on its own.
+In **Prompt Library**, save styles and negative prompts separately. A new entry becomes active once saved. Pick any combination, such as a watercolor style with a negative prompt that discourages lettering. Either selection can be turned off on its own.
 
 **Require free Opus eligibility** is on by default. Each request checks your subscription before generating one normal-size image at 28 steps or fewer. V5 also requires remaining regular or already-activated extra usage. This is a preflight check, not a provider-side spending limit. Turning it off allows generation that may cost Anlas, and a hint shows the approximate Anlas per image.
 

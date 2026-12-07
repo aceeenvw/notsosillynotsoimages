@@ -242,9 +242,7 @@ function robustFetch(url, options = {}, timeoutMs = FETCH_TIMEOUT) {
                 xhr.setRequestHeader(key, value);
             }
         }
-        // Honor external AbortSignal so callers can cancel iOS requests too.
-        // Build an AbortError that carries the signal's reason (e.g. 'user-cancel')
-        // so downstream classification works on iOS too.
+        // External aborts keep the signal's reason (e.g. 'user-cancel') for classification.
         const _abortErr = () => {
             const reason = options.signal?.reason ?? _iigLifetime.signal.reason;
             const e = new Error(typeof reason === 'string' ? reason : 'Request aborted (iOS)');
@@ -356,12 +354,10 @@ function abortableDelay(ms, signal = null) {
     });
 }
 
-// Dedup: messages currently processing. Key is "chatId:messageId" — bare
-// messageId collides across chats because it's a numeric array index.
+// Messages in progress, keyed "chatId:messageId" because indices repeat across chats.
 const processingMessages = new Set();
 
-// Cooldown against re-trigger loops from messageFormatting / innerHTML
-// changes re-firing CHARACTER_MESSAGE_RENDERED.
+// Cooldown against re-renders re-firing CHARACTER_MESSAGE_RENDERED.
 const recentlyProcessed = new Map();
 const REPROCESS_COOLDOWN_MS = 5000;
 
@@ -396,8 +392,7 @@ function endGeneration(key, controller) {
     }
 }
 
-// Per-placeholder abort controllers, keyed by the UI tagId. Lets a Stop button
-// on a specific loading placeholder cancel ONLY that generation.
+// Per-placeholder abort controllers, so Stop cancels only its own generation.
 const tagAbortControllers = new Map();
 let _singleImageGenerationSerial = 0;
 
@@ -421,8 +416,7 @@ function abortAllMediaGenerations(reason = 'chat-changed') {
     _regenBatchTokens.clear();
 }
 
-// Cached ST context (getContext allocates per call; hot paths hit it often).
-// Invalidated on CHAT_CHANGED / APP_READY.
+// getContext allocates per call; invalidated on CHAT_CHANGED / APP_READY.
 let _cachedContext = null;
 
 function getContext() {
@@ -439,7 +433,6 @@ function invalidateContextCache() {
     _cachedContext = null;
 }
 
-// Composite key (chatId:messageId) so numeric indices don't collide across chats.
 function getMessageSwipeId(message) {
     const swipeId = Number(message?.swipe_id ?? 0);
     return Number.isInteger(swipeId) && swipeId >= 0 ? swipeId : 0;
@@ -492,8 +485,7 @@ function clearProcessingStateForChatChange() {
 let _eventHandlerDepth = 0;
 const MAX_EVENT_HANDLER_DEPTH = 2;
 
-// True while ST is streaming a reply. The image-wrap observer queues nodes but
-// holds its heavy DOM pass until streaming ends, to avoid per-token CPU churn.
+// While ST streams, the wrap observer only queues nodes.
 let _iigGenerating = false;
 // Catch-up trigger set by the observer; run once when generation ends.
 let _iigFlushWrapQueue = null;
@@ -643,8 +635,7 @@ function _emitMediaSaved(path, mediaType) {
 const logBuffer = [];
 const MAX_LOG_ENTRIES = 400;
 
-// DEBUG is always buffered; console only with Verbose on. Mirrored from
-// settings.verboseLogging so the log path never calls getContext().
+// DEBUG is always buffered; console only with Verbose on (mirrored, so logging skips getContext).
 const LOG_LEVELS = { DEBUG: 10, INFO: 20, WARN: 30, ERROR: 40 };
 const LOG_STYLES = {
     DEBUG: 'color:#7a8a9a',
@@ -866,8 +857,7 @@ const defaultSettings = Object.freeze({
     userRef: { name: '', imageBase64: '', imagePath: '', packAssetId: '' },
     npcReferences: [],
     characterRefs: {},
-    // When true, the char/user ref is sent on every generation regardless of
-    // whether its name appears in the prompt. Off = name-gated (like NPCs).
+    // On: send every time. Off: only when the name is in the prompt, like NPCs.
     charRefAlways: false,
     userRefAlways: false,
     cropOnUpload: true,
@@ -876,8 +866,7 @@ const defaultSettings = Object.freeze({
     //   'per-character' — one set per character card or group.
     //   'per-chat' — chat metadata, inheriting character then global.
     refScope: 'global',
-    // Epoch ms of last ref write. Prevents stale localStorage backups from
-    // clobbering fresher server state on cross-device use.
+    // Last ref write (ms), so an older localStorage backup can't overwrite newer state.
     refsUpdatedAt: 0,
     refsFolderClearedAt: 0,
     refsFolderClearExceptions: [],
@@ -895,9 +884,7 @@ const IMAGE_MODEL_KEYWORDS = [
     'imagen', 'drawing', 'paint', 'image', 'seedream', 'hidream', 'dreamshaper',
     'ideogram', 'nano-banana', 'gpt-image', 'nai-diffusion', 'wanx', 'qwen',
 ];
-// Negative filter: these are generation endpoints for other media, and a few
-// of them also match an IMAGE_MODEL_KEYWORDS entry. Checked first so they can
-// never reach the image dropdown.
+// Other-media endpoints, checked first because some also match IMAGE_MODEL_KEYWORDS.
 const NON_IMAGE_MODEL_KEYWORDS = [
     'sora', 'kling', 'jimeng', 'veo', 'pika', 'runway', 'luma',
     'gen-3', 'minimax', 'mochi', 'seedance',
@@ -1187,9 +1174,7 @@ function findPreset(settings, name) {
     return presets.find(p => p && p.name === trimmed) || null;
 }
 
-// Google's native Gemini REST API requires x-goog-api-key; aggregators (rout.my,
-// linkapi, etc.) speak Bearer only and some reject requests with the Google
-// header attached. Hostname check is the single brand-specific branch here.
+// Native Gemini needs x-goog-api-key; aggregators use Bearer and may reject the Google header.
 function endpointNeedsGoogleHeader(endpoint) {
     try {
         const h = new URL(endpoint, window.location.href).hostname.toLowerCase();
@@ -1215,8 +1200,7 @@ function endpointHasCompatiblePrefix(base) {
     try {
         path = new URL(base, window.location.href).pathname;
     } catch (_) {
-        // Unparseable bases never reach the wire (validateEndpointShape rejects
-        // them first); assume the prefix is present so the probe stays quiet.
+        // validateEndpointShape rejects these first; assume the prefix so the probe stays quiet.
         return true;
     }
     return /(^|\/)compatible(\/|$)/i.test(path);
@@ -1239,8 +1223,7 @@ function openAIBaseFromEndpoint(endpoint) {
     }
 }
 
-// Build full request URL from base + suffix. settings.pathOverride replaces
-// the default suffix entirely when set.
+// Base + suffix; settings.pathOverride replaces the suffix.
 function buildApiUrl(settings, defaultSuffix, modelForSuffix) {
     const base = getEffectiveEndpoint(settings);
     let suffix = (settings.pathOverride || '').trim();
@@ -1392,9 +1375,7 @@ async function migrateBase64Refs() {
 let _stSaveSettings = null;
 let _stSaveSettingsCaptured = false;
 
-// opts.sync requests the immediate host hook when available and flushes localStorage.
-// Used by mobile visibilitychange/pagehide and explicit settings mutations.
-// Default: debounced — input-event handlers call this per keystroke.
+// Debounced for keystrokes; opts.sync saves now and flushes localStorage (pagehide, explicit changes).
 function saveSettings(opts) {
     const sync = !!(opts && opts.sync);
     const reportFailure = error => iigLog('WARN', 'Settings save failed:', error);
@@ -2892,7 +2873,7 @@ function beginPromptModelCapture(type, dryRun) {
     };
 }
 
-/** Pocket Tweaks' chat OOC is meant for the reply only, so image requests drop it. */
+/** Chat OOC from the `ooc-inject:chat` prompt is meant for the reply only, so image requests drop it. */
 function withoutChatOoc(messages) {
     const context = getContext();
     const raw = context?.extensionPrompts?.['ooc-inject:chat']?.value?.trim();
@@ -3061,8 +3042,7 @@ function redactPromptModelGeminiError(value, apiKey) {
                 .map(part => /^%[0-9a-f]{2}$/i.test(part) ? hexCase(part) : escape(part)).join('');
         } catch (_) {}
         const match = new RegExp(pattern, 'g');
-        // Short secrets cannot be distinguished from prose: suppress the whole
-        // diagnostic on a match rather than leak the key or shred nearby words.
+        // Short secrets look like prose: drop the whole diagnostic instead.
         if (secret.length < 8 && match.test(text)) return '***REDACTED***';
         text = text.replace(match, '***REDACTED***');
     }
@@ -3363,10 +3343,7 @@ async function validatePromptModelOutput(raw) {
     if (!output.includes('data-iig-instruction') || !output.includes('[IMG:GEN]')) {
         throw iigError('Response did not contain an IIG image block', 'iig_pm_imageBlockMissing');
     }
-    const sanitized = globalThis.DOMPurify.sanitize(output, {
-        FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
-        FORBID_ATTR: ['srcdoc'],
-    });
+    const sanitized = sanitizeSidecarHtml(canonicalizePromptModelInstructionAttributes(output));
     const tags = await parseImageTags(sanitized, { checkExistence: false });
     const pending = tags.filter(tag => tag?.isNewFormat && tag.fullMatch?.includes('[IMG:GEN]'));
     if (!pending.length) throw iigError('Response contained no valid pending image tag', 'iig_pm_pendingTagMissing');
@@ -3395,7 +3372,7 @@ function promptModelResponseShape(raw) {
     return `length=${text.length}, instruction=${text.includes('data-iig-instruction')}, marker=${text.includes('[IMG:GEN]')}, fenced=${text.startsWith('```')}`;
 }
 
-function canonicalizePromptModelInstructionAttributes(source, forEdit = false) {
+function canonicalizePromptModelInstructionAttributes(source, forEdit = false, replacements = null) {
     source = String(source || '');
     let result = '', end = 0;
     for (const image of scanImageTagRanges(source)) {
@@ -3403,9 +3380,10 @@ function canonicalizePromptModelInstructionAttributes(source, forEdit = false) {
         if (!attribute) continue;
         try {
             const json = JSON.stringify(parseInstructionObject(attribute.value));
-            const payload = forEdit ? json : sanitizeForSingleQuotedAttribute(json);
-            result += source.slice(end, attribute.start) + `data-iig-instruction='${payload}'`;
+            const replacement = `data-iig-instruction='${forEdit ? json : sanitizeForSingleQuotedAttribute(json)}'`;
+            result += source.slice(end, attribute.start) + replacement;
             end = attribute.end;
+            replacements?.push({ end, delta: replacement.length - (attribute.end - attribute.start) });
         } catch (_) { /* Leave invalid instructions for validation. */ }
     }
     return result + source.slice(end);
@@ -3769,7 +3747,7 @@ async function rerollSelectedMessageImage(imgElement, resolvedSource = null) {
         const cleanNarrative = tag.sourceKey === 'mes'
             ? source.slice(0, tag.sourceIndex) + source.slice(tag.sourceIndex + tag.fullMatch.length)
             : String(message.mes || '');
-        const selected = `[Rewrite only this selected image instruction, preserving relevant reference names and configuration. Return exactly one pending image, not the surrounding block or a bookkeeping footer.]\n${JSON.stringify(parseInstructionObject(originalInstruction))}`;
+        const selected = `[Rewrite only this selected image instruction, preserving relevant reference names and configuration. Return exactly one pending image, not the surrounding block or a bookkeeping footer.]\n${JSON.stringify(parseInstructionObject(getInstructionAttributeValue(tag)))}`;
         const messages = sidecar
             ? buildPromptModelMessages(messageId, cleanNarrative, capture, selected)
             : buildMainModelRerollMessages(cleanNarrative, capture, selected);
@@ -3989,27 +3967,7 @@ function promptModelSidecarInnerHtml(wrapper) {
     return text.slice(openingEnd + 1, closingStart);
 }
 
-function canonicalizeEditedPromptModelInstructions(source, replacements = null) {
-    const text = String(source || '');
-    let output = '';
-    let cursor = 0;
-    for (const image of scanImageTagRanges(text, true)) {
-        const attribute = image.attributes.get('data-iig-instruction');
-        if (!attribute?.quote) continue;
-        try {
-            const instruction = JSON.parse(normalizeInstructionPayload(attribute.value));
-            const prefix = text.slice(attribute.start, attribute.valueStart - 1);
-            const replacement = `${prefix}'${sanitizeForSingleQuotedAttribute(JSON.stringify(instruction))}'`;
-            output += text.slice(cursor, attribute.start) + replacement;
-            cursor = attribute.end;
-            replacements?.push({ end: cursor, delta: replacement.length - (cursor - attribute.start) });
-        } catch (_) { /* Leave invalid JSON for sanitization and validation. */ }
-    }
-
-    return output + text.slice(cursor);
-}
-
-/** Sanitize edited sidecars after raw JSON quote repair. */
+/** Sanitize Prompt Model HTML after instruction quote repair. */
 function sanitizeSidecarHtml(html) {
     if (typeof globalThis.DOMPurify?.sanitize !== 'function') {
         throw iigError('DOMPurify is unavailable; edited sidecar cannot be safely processed', 'iig_pm_editSanitizerUnavailable');
@@ -4030,15 +3988,15 @@ function splitPromptModelEditableSource(source) {
         let narrative = text.slice(0, markerIndex);
         if (narrative.endsWith('\n\n')) narrative = narrative.slice(0, -2);
         const inner = text.slice(markerIndex + PROMPT_MODEL_EDIT_MARKER.length).replace(/^\r?\n/, '').trim();
-        const canonicalInner = canonicalizeEditedPromptModelInstructions(
-            sanitizeSidecarHtml(canonicalizeEditedPromptModelInstructions(inner)));
+        const canonicalInner = canonicalizePromptModelInstructionAttributes(
+            sanitizeSidecarHtml(canonicalizePromptModelInstructionAttributes(inner)));
         const sidecar = canonicalInner
             ? `<div class="iig-sidecar" data-iig-sidecar="1">${canonicalInner}</div>`
             : '';
         return { narrative, sidecar };
     }
     const replacements = [];
-    const repaired = canonicalizeEditedPromptModelInstructions(text, replacements);
+    const repaired = canonicalizePromptModelInstructionAttributes(text, false, replacements);
     const range = findPromptModelSidecarRange(repaired);
     if (!range) {
         const narrative = text.endsWith('\n\n') ? text.slice(0, -2) : text;
@@ -4270,8 +4228,7 @@ function flushPendingRefsPersist() {
 const LS_KEY = 'iig_npc_refs_v3';       // legacy array-only format
 const LS_KEY_V4 = 'iig_npc_refs_v4';    // current {version, updatedAt, refs}
 
-// Hash of last persisted refs. Every setting change triggers persistRefs,
-// but we only bump the timestamp when ref data actually changed.
+// The timestamp moves only when ref data changes, not on every settings save.
 let _lastPersistedRefsHash = null;
 
 // Log-throttling state for routine debounced writes.
@@ -4294,10 +4251,7 @@ function cheapRefsHash(settingsOrArray) {
     return `C:${hashRefSlot(s.charRef)};U:${hashRefSlot(s.userRef)};N:${npcPart}`;
 }
 
-/**
- * Persist refs to localStorage (mobile-safe backup). Skips unchanged content;
- * bumps timestamp only on real change so a restore won't clobber fresher state.
- */
+/** Back up refs to localStorage; unchanged content is skipped. */
 function persistRefsToLocalStorage(opts) {
     const force = !!(opts && opts.sync);
     try {
@@ -4344,10 +4298,7 @@ function persistRefsToLocalStorage(opts) {
     }
 }
 
-/**
- * Restore refs from localStorage, but only when it wouldn't clobber fresher
- * server state. Prevents stale mobile overwriting a newer desktop edit.
- */
+/** Restore the localStorage backup only when it is newer than server state. */
 function restoreRefsFromLocalStorage() {
     try {
         const settings = getSettings();
@@ -4676,6 +4627,10 @@ function getActiveRefs() {
     return getActiveRefScope().container;
 }
 
+/** Char, User and the first four NPC slots, in send order. */
+const refPeople = refs => [refs.charRef, refs.userRef, ...refs.npcReferences.slice(0, 4)];
+const refFallbackName = index => index === 0 ? getStCharName() : index === 1 ? getStUserName() : '';
+
 function saveActiveRefs(scopeState) {
     if (!isRefScopeStateCurrent(scopeState)) return;
     if (scopeState.storageScope === 'per-chat') {
@@ -4698,10 +4653,7 @@ function escapeRegExp(str) {
     return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * Replace the first decoded text-node match without reparsing surrounding
- * model-authored HTML. Sanitized DOM, handlers and sibling state stay intact.
- */
+/** Replace the first text match in place, without reparsing the surrounding HTML. */
 function replaceFirstTextMatchWithElement(container, pattern, replacementNode) {
     if (!container) return null;
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
@@ -4711,8 +4663,7 @@ function replaceFirstTextMatchWithElement(container, pattern, replacementNode) {
         const match = pattern.exec(node.nodeValue);
         if (!match || !match[0]) continue;
 
-        // splitText leaves `node` holding the text before the match, and
-        // returns the remainder starting at it.
+        // splitText keeps the prefix in `node` and returns the rest.
         const matchNode = match.index > 0 ? node.splitText(match.index) : node;
         if (matchNode.nodeValue.length > match[0].length) {
             matchNode.splitText(match[0].length); // trailing text stays put
@@ -4723,11 +4674,7 @@ function replaceFirstTextMatchWithElement(container, pattern, replacementNode) {
     return null;
 }
 
-/**
- * Whole-word, case-insensitive name match against prompt text. The name field
- * may hold comma-separated aliases; any one matching (as a whole word/phrase)
- * succeeds. Boundaries mean "Ace" matches "Ace" but not "space".
- */
+/** Whole-word, case-insensitive match of any comma-separated alias ("Ace", not "space"). */
 function nameMatchesPrompt(nameField, promptText) {
     if (!nameField || !promptText) return false;
     const aliases = String(nameField)
@@ -4792,12 +4739,7 @@ function refMatchesPrompt(ref, promptText, fallbackName) {
     return nameMatchesPrompt(name, promptText);
 }
 
-/**
- * Fetch models for the current apiType. openai -> /v1/models; gemini ->
- * /v1/models, then /v1beta/models, then /compatible/v1/models;
- * naistera -> dropdown (no list).
- * Auth is Bearer; x-goog-api-key only on *.googleapis.com.
- */
+/** Fetch the model list for the current apiType; Naistera uses a fixed dropdown. */
 async function fetchModels(settings = { ...getSettings() }) {
 
     if (settings.apiType === 'novelai' || settings.apiType === 'naistera') {
@@ -5148,12 +5090,7 @@ function resizeImageSource(src, { type = 'image/jpeg', preserve = false, signal,
     });
 }
 
-/**
- * Validate a media URL before it reaches a DOM sink, a fetch, or persisted
- * message text. Allows https:, http:, data:image/* and same-origin relative
- * paths. Anything else raises a normal generation error.
- * Returns the URL so it can be used inline.
- */
+/** Allow only https:, http:, data:image/* and same-origin paths; returns the URL. */
 function assertSafeMediaUrl(url, what = 'media') {
     const raw = String(url ?? '').trim();
     if (!raw) throw new Error(`Empty ${what} URL in provider response`);
@@ -5192,10 +5129,7 @@ function safeMediaUrlOrNull(url) {
     }
 }
 
-/**
- * Mirror SillyTavern's folder-name sanitization for gallery compatibility.
- * Replace path separators and reserved names to prevent traversal.
- */
+/** SillyTavern's folder-name rules: no separators or reserved names. */
 function sanitizeUploadFolderName(name) {
     let out = String(name ?? '')
         .replace(/[\/\\?<>:*|"]/g, '_')      // sanitize-filename's illegal set
@@ -5221,8 +5155,7 @@ async function saveImageToFile(dataUrl, signal = null) {
     const format = match[1];
     const base64Data = match[2];
     
-    // Character-card names are untrusted (imported from anywhere) and reach a
-    // filesystem path here. Defense-in-depth: ST sanitizes server-side too.
+    // Card names are untrusted and reach a file path; ST also sanitizes server-side.
     let charName = 'generated';
     if (context.characterId !== undefined && context.characters?.[context.characterId]) {
         charName = sanitizeUploadFolderName(context.characters[context.characterId].name);
@@ -5290,8 +5223,7 @@ async function downloadGeneratedImageData(url, signal) {
     } finally { response.iigDiscard?.(); }
 }
 
-// Upload a ref image to ST and return its public path (we store the path, not
-// base64, to keep settings.json small).
+// Paths instead of base64 keep settings.json small.
 async function saveRefImageToFile(base64Data, label, filenameOverride = null) {
     const context = getContext();
     let filename;
@@ -5320,8 +5252,7 @@ async function saveRefImageToFile(base64Data, label, filenameOverride = null) {
     return result.path;
 }
 
-// Filesystem-safe slug for ref filenames (40 chars max). Uses only the first
-// comma-separated alias, so "Elodie, Lodi" -> "elodie".
+// Slug from the first alias, 40 chars max: "Elodie, Lodi" -> "elodie".
 function sanitizeRefNameForFilename(name) {
     if (!name) return '';
     const firstAlias = String(name).split(',')[0];
@@ -5449,8 +5380,7 @@ async function pickUniqueRefFilename(refType, nameSlug) {
     return `iig_ref_${base}_u${suffix}`;
 }
 
-// Delete a ref file on the ST server. Refuses paths outside /iig_refs/ (guards
-// against deleting character/generated images). Best-effort: never throws.
+// Best-effort and limited to /iig_refs/, so character or generated images stay safe.
 async function deleteRefFileOnServer(pathOnServer) {
     if (!pathOnServer) return false;
     // Reject traversal and both POSIX and Windows path separators.
@@ -5562,10 +5492,7 @@ function clearAllRefB64Cache() {
     _refB64InFlight.clear();
 }
 
-/**
- * Load a ref image (server path -> base64). Cached by path; concurrent calls
- * for the same path coalesce on one in-flight promise.
- */
+/** Ref image as base64; cached by path, concurrent calls share one request. */
 async function loadRefImageAsBase64(path) {
     if (!path) return null;
 
@@ -5768,8 +5695,7 @@ async function generateImageOpenAI(prompt, style, referenceImages = [], options 
         if (quality) body.quality = quality;
     }
 
-    // Preserve the existing JSON reference shape for other OpenAI-compatible
-    // models. GPT Image edits move to multipart below.
+    // Other OpenAI-compatible models keep JSON refs; GPT Image edits use multipart below.
     if (!useEditsEndpoint && requestReferences.length > 0) {
         const asDataUrls = requestReferences.slice(0, 4).map(ref => {
             if (String(ref).startsWith('data:')) return ref;
@@ -5850,8 +5776,7 @@ function noteCompatiblePathOnce(base) {
     iigLog('DEBUG:api', `Gemini route resolved under /compatible for ${base}. Add it to the Endpoint URL to skip the probe on future sessions.`);
 }
 
-// POST to a Gemini-compatible generateContent endpoint. The user bakes any path
-// prefix into their endpoint field. Auth: Bearer; x-goog-api-key for googleapis.com.
+// Path prefixes live in the endpoint field.
 async function generateImageGemini(prompt, style, referenceImages = [], options = {}, settings = { ...getSettings() }) {
     const model = settings.model;
     const base = getEffectiveEndpoint(settings);
@@ -5894,8 +5819,7 @@ async function generateImageGemini(prompt, style, referenceImages = [], options 
 
     iigLog('DEBUG:api', `Gemini params: aspect_ratio=${aspectRatio} (from ${arSource}), image_size=${imageSize} (from ${sizeSource})`);
 
-    // gpt-image-2 via Gemini proxies ignores imageConfig and some aggregators
-    // return an empty envelope if it's present, so strip it for this family.
+    // gpt-image-2 ignores imageConfig, and some aggregators return nothing when it is sent.
     const isGptImg2 = isGptImage2Model(model);
 
     const buildParts = (refs) => {
@@ -5965,9 +5889,7 @@ async function generateImageGemini(prompt, style, referenceImages = [], options 
             noteCompatiblePathOnce(base);
             response = probeResponse;
         } else {
-            // Surface the ORIGINAL 404, not this one. The second failure is an
-            // artifact of our own speculative retry, and reporting it would
-            // point maybeSuggestFix at a path the user never configured.
+            // Report the original 404; this one comes from our own probe.
             const probeText = await probeResponse.text().catch(() => '');
             iigLog('WARN:api', `/compatible probe also failed (${probeResponse.status}); reporting the original 404. Probe body: ${redactPromptModelGeminiError(probeText, settings.apiKey).slice(0, 200)}`);
             throw originalError;
@@ -6299,9 +6221,7 @@ function maybeSuggestFix(error) {
             if (apiType === 'openai') {
                 suggestion = 'iig_hintOpenai404';
             } else if (apiType === 'gemini') {
-                // /compatible is probed automatically, but only when there is
-                // no path override and the base lacks the prefix.
-                // Only claim it was tried when it actually was.
+                // /compatible was tried only without an override or existing prefix.
                 const base = getEffectiveEndpoint(settings);
                 const probed = !(settings.pathOverride || '').trim() && !endpointHasCompatiblePrefix(base);
                 suggestion = probed
@@ -6410,6 +6330,7 @@ const NOVEL_MODELS = Object.freeze({
 const NOVEL_MEDIUM = 'nai-diffusion-5-full-medium';
 const NOVEL_MEDIUM_UC = 'lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page';
 function directNovelModel(id) { return Object.hasOwn(NOVEL_MODELS, id) ? id : defaultSettings.novelModel; }
+const isNovelV5 = model => model.startsWith('nai-diffusion-5-');
 const NOVEL_SIZES = Object.freeze({
     '1:1': [1024, 1024],
     '2:3': [768, 1152], '3:2': [1152, 768],
@@ -6439,7 +6360,7 @@ const NOVEL_SAMPLERS = Object.freeze({
 /** Empty steps/scale follow the model defaults, as on the website. */
 function novelSampling(settings) {
     const model = directNovelModel(settings.novelModel);
-    const [steps, scale] = model === NOVEL_MEDIUM ? [14, 4] : model.startsWith('nai-diffusion-5-') ? [28, 4] : [23, 5];
+    const [steps, scale] = model === NOVEL_MEDIUM ? [14, 4] : isNovelV5(model) ? [28, 4] : [23, 5];
     const pick = (value, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : fallback;
     return {
         steps: model === NOVEL_MEDIUM ? steps : Math.max(1, Math.round(pick(settings.novelSteps, settings.novelOpusOnly === false ? 50 : 28, steps))),
@@ -6468,7 +6389,7 @@ function renderNovelCost() {
     const pixels = width * height;
     const { steps } = novelSampling(settings);
     const base = Math.max(Math.ceil(2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * steps), 2);
-    const cost = Math.ceil(base * (directNovelModel(settings.novelModel).startsWith('nai-diffusion-5-') ? 1.5 : 1));
+    const cost = Math.ceil(base * (isNovelV5(directNovelModel(settings.novelModel)) ? 1.5 : 1));
     const opusFree = pixels <= 1048576 && steps <= 28;
     const parts = [];
     if (settings.novelOpusOnly === false) parts.push(iigT(opusFree ? 'iig_ui_novelCostFree' : 'iig_ui_novelCost', { cost }));
@@ -6564,23 +6485,21 @@ async function novelRequest(endpoint, path, token, signal, body) {
 async function generateDirectNovel(prompt, style, options, settings) {
     const token = settings.novelToken;
     const endpoint = getEffectiveEndpoint(settings);
-    const refs = getActiveRefs();
-    const people = [refs.charRef, refs.userRef, ...refs.npcReferences.slice(0, 4)];
-    const fallbackName = i => i === 0 ? getStCharName() : i === 1 ? getStUserName() : '';
+    const people = refPeople(getActiveRefs());
     const look = (ref, hair) => [ref?.novelDescription?.trim().slice(0, 2000), (hair ?? ref?.novelHair)?.trim().slice(0, 200)];
     const descriptions = options.cast?.length
         ? options.cast.map(person => {
-            const ref = people.find((candidate, i) => refMatchesPrompt(candidate, person.name, fallbackName(i)));
+            const ref = people.find((candidate, i) => refMatchesPrompt(candidate, person.name, refFallbackName(i)));
             return [...look(ref, person.hair || null), person.tags].filter(Boolean).join(', ');
         }).filter(Boolean)
         : people.filter((ref, i) => ref?.novelDescription?.trim() && (
             (i === 0 && settings.charRefAlways) || (i === 1 && settings.userRefAlways) ||
-            refMatchesPrompt(ref, prompt, fallbackName(i))
+            refMatchesPrompt(ref, prompt, refFallbackName(i))
         )).map(ref => look(ref).filter(Boolean).join(', '));
     const activeStyle = settings.novelLibrary?.find(item => item.kind === 'style' && item.id === settings.novelStyle);
     const scene = [activeStyle?.text, style, prompt].filter(Boolean).join(', ');
     const model = directNovelModel(settings.novelModel);
-    const medium = model === NOVEL_MEDIUM, v5 = model.startsWith('nai-diffusion-5-');
+    const medium = model === NOVEL_MEDIUM, v5 = isNovelV5(model);
     const negative = medium ? NOVEL_MEDIUM_UC : settings.novelLibrary?.find(item => item.kind === 'negative' && item.id === settings.novelNegativeId)?.text || '';
     const checkSettings = () => {
         const live = getSettings();
@@ -6670,8 +6589,7 @@ function validateSettings() {
             break;
         case 'openai':
         case 'gemini': {
-            // Validate the NORMALIZED endpoint — that is the value that
-            // actually gets built into the request URL.
+            // The normalized endpoint is what the request uses.
             const endpoint = getEffectiveEndpoint(settings);
             const endpointError = validateEndpointShape(endpoint);
             if (endpointError) {
@@ -6718,11 +6636,7 @@ function sanitizeForHtml(text) {
         .replace(/'/g, '&#39;');
 }
 
-/**
- * Escape for interpolation into a quoted HTML attribute of either style.
- * Covers & " ' < >. Use for every `src="${...}"` written into message text —
- * mes is persisted to the chat file and re-parsed as HTML on every reload.
- */
+/** Escape & " ' < > for quoted attributes, including every `src` saved into message text. */
 function escapeAttr(value) {
     return String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -6790,7 +6704,8 @@ function parseRelaxedInstructionObject(payload) {
 
 /** Strict JSON.parse → relaxed regex parse fallback for instruction payloads. */
 function parseInstructionObject(payload) {
-    const normalized = normalizeInstructionPayload(payload);
+    // JSON has no \' escape, but models write one inside single-quoted attributes.
+    const normalized = normalizeInstructionPayload(payload).replace(/\\([\\'])/g, (escape, char) => char === "'" ? char : escape);
     try {
         return JSON.parse(normalized);
     } catch (error) {
@@ -6838,7 +6753,7 @@ function buildInstructionData(tag) {
 }
 
 // Keep source offsets; DOM serialization would rewrite unrelated attributes and text.
-function scanImageTagRanges(source, repairInstructions = false) {
+function scanImageTagRanges(source) {
     const images = [];
     const starts = /<!--|<\/?([a-z][a-z0-9:-]*)(?=[\t\n\f\r />])/gi;
     let match;
@@ -6868,14 +6783,16 @@ function scanImageTagRanges(source, repairInstructions = false) {
                 valueStart = pos;
                 if (quote) {
                     let end = source.indexOf(quote, pos);
-                    // The editor exposes raw JSON apostrophes; only its real instruction may cross them.
-                    if (repairInstructions && name === 'img' && attributeName === 'data-iig-instruction') {
-                        for (let candidate = end; candidate >= 0; candidate = source.indexOf(quote, candidate + 1)) {
-                            try {
-                                JSON.parse(normalizeInstructionPayload(source.slice(pos, candidate)));
+                    // Instruction JSON may hold raw apostrophes; it closes after its final brace, before the next tag.
+                    if (name === 'img' && attributeName === 'data-iig-instruction') {
+                        const nextTag = /<[!/a-z]/gi;
+                        nextTag.lastIndex = pos;
+                        const limit = nextTag.exec(source)?.index ?? source.length;
+                        for (let candidate = end; candidate >= 0 && candidate < limit; candidate = source.indexOf(quote, candidate + 1)) {
+                            if (source.slice(pos, candidate).trimEnd().endsWith('}') && /[\t\n\f\r />]/.test(source[candidate + 1] ?? '>')) {
                                 end = candidate;
                                 break;
-                            } catch (_) {}
+                            }
                         }
                     }
                     pos = end < 0 ? source.length : end;
@@ -7364,9 +7281,7 @@ async function generateImageWithRetry(prompt, style, onStatusUpdate, options = {
         }
 
         try {
-            // Kept short — this renders inside the loading placeholder, which
-            // is narrow on mobile. "retry 1/0" would be nonsense on the forced
-            // server-error attempt, so that case drops the denominator.
+            // Short for narrow placeholders; the forced server-error retry has no "/max".
             onStatusUpdate?.(iigT(attempt === 0 ? 'iig_generating'
                 : attempt > configuredMax ? 'iig_generatingRetry' : 'iig_generatingRetryCount',
             { attempt, count: configuredMax }));
@@ -7385,8 +7300,6 @@ async function generateImageWithRetry(prompt, style, onStatusUpdate, options = {
             lastError = error;
             iigLog('ERROR:api', `Generation attempt ${attempt + 1} failed:`, error.message);
 
-            // Status-first classification; the message is only consulted when
-            // there is no usable status. See classifyRetryError.
             const { status, isAbort, isServerSide, isRetryable, isTimeout, isSafety } = classifyRetryError(error);
 
             // Guarantee one retry for listed server failures when retries are disabled.
@@ -7395,8 +7308,7 @@ async function generateImageWithRetry(prompt, style, onStatusUpdate, options = {
                 iigLog('INFO', `Server-side ${status || '5xx'} with maxRetries=${configuredMax}: forcing one retry`);
             }
 
-            // Timeouts retry once — the full ladder is ~15 min of spinner.
-            // Lowers what the 5xx rule raises; the two cannot both apply.
+            // Timeouts retry once; the full ladder would be ~15 min of spinner.
             if (isTimeout && effectiveMax > 1) {
                 effectiveMax = 1;
                 iigLog('INFO', `Transport timeout with maxRetries=${configuredMax}: capping at one retry`);
@@ -7424,8 +7336,7 @@ async function generateImageWithRetry(prompt, style, onStatusUpdate, options = {
 
             const delay = computeRetryDelay(baseDelay, attempt);
             onStatusUpdate?.(iigT('iig_retryDelay', { seconds: Math.max(1, Math.round(delay / 1000)) }));
-            // Abortable: a user Stop during backoff resolves immediately; the
-            // loop's top-of-iteration aborted check then throws AbortError.
+            // Stop ends the wait early; the next loop check throws AbortError.
             await abortableDelay(delay, options.signal);
         }
     }
@@ -7932,8 +7843,7 @@ async function downloadGeneratedImage(imgElement) {
 /** Regenerate a single image in place (per-image, not whole message). */
 async function regenerateSingleImage(imgElement, preparedSource = null) {
     if (_iigDisposed) return;
-    const instruction = preparedSource ? getInstructionAttributeValue(preparedSource.tag) : imgElement.getAttribute('data-iig-instruction');
-    if (!instruction) {
+    if (!preparedSource && !imgElement.getAttribute('data-iig-instruction')) {
         toastr.warning(sanitizeForHtml(iigT('iig_instructionMissing')), sanitizeForHtml(iigT('iig_title')), { escapeHtml: false });
         return;
     }
@@ -7953,6 +7863,8 @@ async function regenerateSingleImage(imgElement, preparedSource = null) {
         toastr.warning(sanitizeForHtml(iigT('iig_sourceChanged')), sanitizeForHtml(iigT('iig_title')), { escapeHtml: false });
         return;
     }
+    // The rendered attribute stops at a raw apostrophe; the stored tag keeps the whole instruction.
+    const instruction = getInstructionAttributeValue(resolvedSource.tag);
 
     let data;
     try {
@@ -8033,7 +7945,7 @@ async function regenerateSingleImage(imgElement, preparedSource = null) {
             currentTag.occurrence = source.slice(0, currentTag.sourceIndex).split(currentTag.fullMatch).length - 1;
             const commitSnapshot = snapshotSingleImageSource(message, currentTag);
             const replacement = currentTag.isNewFormat
-                ? replaceSrcInTag(currentTag.fullMatch, escapeAttr(imagePath))
+                ? replaceSrcInTag(canonicalizePromptModelInstructionAttributes(currentTag.fullMatch), escapeAttr(imagePath))
                 : `<img data-iig-instruction='${sanitizeForSingleQuotedAttribute(JSON.stringify(buildInstructionData(currentTag)))}' src="${escapeAttr(imagePath)}">`;
             lockStop();
             await commitSingleImageSource(message, commitSnapshot,
@@ -8048,7 +7960,7 @@ async function regenerateSingleImage(imgElement, preparedSource = null) {
     const showFreshFailure = async (text, allowStopped = false) => {
         await commitPath(getErrorImagePath(), allowStopped);
         assertCurrent(allowStopped);
-        const errorImg = createErrorPlaceholder(tagId, text, resolvedSource.tag);
+        const errorImg = createErrorPlaceholder(tagId, text);
         errorImg.setAttribute('data-iig-instruction', instruction);
         replaceImage(wrapPlaceholderWithRetry(errorImg));
     };
@@ -8207,23 +8119,13 @@ function startPlaceholderTimer(placeholder) {
 }
 
 /** Create an error placeholder <img> (error.svg + hover tooltip). */
-function createErrorPlaceholder(tagId, errorMessage, tagInfo) {
+function createErrorPlaceholder(tagId, errorMessage) {
     const img = document.createElement('img');
     img.className = 'iig-error-image';
     img.src = getErrorImagePath();
     img.alt = iigT('iig_generationError');
     img.title = iigT('iig_error', { error: errorMessage });
     img.dataset.tagId = tagId;
-    
-    if (tagInfo.fullMatch) {
-        const instructionMatch = tagInfo.fullMatch.match(/data-iig-instruction\s*=\s*(?:(['"]))([\s\S]*?)\1/i)
-            || tagInfo.fullMatch.match(/data-iig-instruction\s*=\s*([{][\s\S]*?[}])(?:\s|>)/i);
-        if (instructionMatch) {
-            const instructionValue = instructionMatch[2] || instructionMatch[1];
-            img.setAttribute('data-iig-instruction', instructionValue);
-        }
-    }
-    
     return img;
 }
 
@@ -8260,8 +8162,7 @@ async function processMessageTags(messageId, options = {}) {
         return false;
     }
 
-    // Race guard: claim the slot before any await so a second render can't
-    // pass the has() check and start a concurrent generation.
+    // Claim the slot before any await so a second render can't start in parallel.
     processingMessages.add(procKey);
     const batchToken = Symbol(procKey);
     _regenBatchTokens.set(procKey, batchToken);
@@ -8460,8 +8361,7 @@ function wrapExistingImages() {
     for (const img of images) {
         const src = img.getAttribute('src') || '';
         if (!src || src === '[IMG:GEN]') continue;
-        // Error placeholders persist as plain <img data-iig-instruction
-        // src=".../error.svg">. Retain retry/rewrite actions without download.
+        // Saved error images keep retry/rewrite actions without download.
         if (src.includes('error.svg')) {
             if (!img.classList.contains('iig-error-image')) img.classList.add('iig-error-image');
             if (img.classList.contains('iig-generated-image')) img.classList.remove('iig-generated-image');
@@ -8531,8 +8431,7 @@ function initImageWrapObserver() {
                 _pendingNodes.add(node.closest('.mes') || node);
             }
         }
-        // While streaming, just queue — skip the heavy pass until generation ends
-        // (avoids running processPending ~10x/sec for the whole reply).
+        // While streaming, only queue; the heavy pass would run ~10x/sec.
         if (_iigGenerating || !_pendingNodes.size) return;
         if (_debounceTimer === null) {
             _debounceTimer = setIigTimeout(processPending, _wrapDebounceMs());
@@ -8586,8 +8485,7 @@ function addButtonsToExistingMessages() {
 
 /** CHARACTER_MESSAGE_RENDERED handler. Depth-limited to block recursive re-entry. */
 async function onMessageReceived(messageId) {
-    // ST emits CHARACTER_MESSAGE_RENDERED from several paths; any can fire mid-
-    // processing and stack-overflow without this depth guard.
+    // Several ST paths fire this event and can re-enter until the stack overflows.
     if (_eventHandlerDepth >= MAX_EVENT_HANDLER_DEPTH) {
         iigLog('WARN', `Blocked recursive onMessageReceived (depth=${_eventHandlerDepth}) for message ${messageId}`);
         return;
@@ -8642,8 +8540,7 @@ function updateRefScopeUI() {
     if (savePack) {
         savePack.classList.toggle('iig-hidden', scope !== 'per-character');
         const refs = state.container;
-        const hasImages = [refs.charRef, refs.userRef, ...refs.npcReferences.slice(0, 4)]
-            .some(ref => ref?.imagePath || ref?.imageBase64 || ref?.imageData);
+        const hasImages = refPeople(refs).some(ref => ref?.imagePath || ref?.imageBase64 || ref?.imageData);
         savePack.disabled = !state.owner || !hasImages || _refsPackSaveInProgress || _refFolderClearInProgress;
         savePack.setAttribute('aria-busy', String(_refsPackSaveInProgress));
     }
@@ -9685,7 +9582,6 @@ function createSettingsUI() {
                     </div>
                     <p id="iig_ref_storage_status" class="hint" role="status" aria-live="polite" style="text-align:center;font-size:0.85em;">${sanitizeForHtml(iigT('iig_ui_storageNotChecked'))}</p>
 
-                    <!-- Shown only if ST-ImageManager is installed (feature-detected at render). -->
                     <button type="button" id="iig_open_image_manager" class="menu_button iig-open-im-btn iig-hidden" title="Open the Image Manager extension to browse, sort, and clean up your generated images." data-i18n="[title]iig_ui_openImageManagerTitle">
                         <i class="fa-solid fa-images"></i> <span data-i18n="iig_ui_openImageManager">Open Image Manager</span>
                     </button>
@@ -10125,10 +10021,7 @@ const PACK_TYPE_BY_EXTENSION = {
 };
 const PACK_ACCEPT_TYPES = [...new Set(Object.values(PACK_TYPE_BY_EXTENSION)), ...Object.keys(PACK_TYPE_BY_EXTENSION).map(ext => `.${ext}`)];
 
-/**
- * Identify a file by its leading bytes. The declared MIME type comes from the
- * OS and is not evidence: a renamed GIF or SVG arrives claiming to be a PNG.
- */
+/** Identify a file by its leading bytes; the OS-declared MIME type can lie. */
 async function sniffImageType(file) {
     const header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
     const at = i => header[i];
@@ -10200,7 +10093,7 @@ async function saveActiveRefsAsPack() {
     const isCurrent = () => isRefScopeStateCurrent(scope) && !_refFolderClearInProgress
         && resolveRefScopeState(getSettings(), getContext()).container === scope.container
         && cheapRefsHash(scope.container) === fingerprint;
-    const refs = [scope.container.charRef, scope.container.userRef, ...scope.container.npcReferences.slice(0, 4)]
+    const refs = refPeople(scope.container)
         .map((ref, index) => ({
             ...ref,
             name: sanitizePackAssetName(ref?.name) || (index < 2
@@ -12460,7 +12353,10 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null, 
                     if (folder && item.folder !== folder) folder = item.folder || '';
                 }
                 if (hair) item.hair = hair.value.trim();
-                if (!editing) s.novelLibrary.push(item);
+                if (!editing) {
+                    s.novelLibrary.push(item);
+                    if (!field) s[key] = item.id;
+                }
                 id = item.id; search.value = ''; edit(false);
             } else return;
             saveSettings();
@@ -12540,8 +12436,7 @@ function bindRefSlotEvents() {
             saveActiveRefs(scopeHandle);
         });
 
-        // Rename-on-blur: download and re-upload under the matching slug.
-        // Failures are silent (log-only); the old file keeps working.
+        // Rename on blur by re-uploading under the new slug; failures only log.
         let _renameInProgress = false;
         bindIig(nameInput, 'blur', async () => {
             if (getSettings().apiType === 'novelai') { nameEditScope = null; return; }
@@ -12700,10 +12595,7 @@ function bindRefSlotEvents() {
     }
 }
 
-/**
- * Detect whether the ST-ImageManager extension is installed, so we can show
- * an optional launcher. Two independent signals; either is sufficient.
- */
+/** Either of two install signals reveals the optional launcher. */
 function isImageManagerInstalled() {
     try {
         if (document.getElementById('im_wand_button')) return true;
@@ -12735,6 +12627,7 @@ function runSlashCommand(text) {
 /** Wire up all settings-panel event handlers and visibility toggles. */
 function bindSettingsEvents() {
     const settings = getSettings();
+    const byId = id => document.getElementById(id);
     bindIig(document.querySelector('.iig-settings'), 'keydown', preserveNativeButtonActivation);
     const shortcuts = [['iig_library_shortcut', 'novelLibraryShortcut'], ['iig_style_shortcut', 'novelStyleShortcut']]
         .map(([id, key]) => ({ recorder: document.getElementById(id), clear: document.getElementById(`${id}_clear`), key }));
@@ -12764,9 +12657,8 @@ function bindSettingsEvents() {
     bindIig(document.getElementById('iig_library_columns'), 'change', event => { settings[LIBRARY_COLUMNS.key] = Number(event.target.value); saveSettings(); });
 
     const syncNovelOptions = () => {
-        const byId = id => document.getElementById(id);
         const { steps, scale, sampler } = novelSampling(settings);
-        const model = directNovelModel(settings.novelModel), v5 = model.startsWith('nai-diffusion-5-');
+        const model = directNovelModel(settings.novelModel), v5 = isNovelV5(model);
         const stepsInput = byId('iig_novel_steps');
         stepsInput.max = settings.novelOpusOnly === false ? '50' : '28';
         stepsInput.disabled = model === NOVEL_MEDIUM;
@@ -12797,7 +12689,6 @@ function bindSettingsEvents() {
         const isGemini = apiType === 'gemini';
         const isOpenAI = apiType === 'openai';
         const direct = apiType === 'novelai';
-        const byId = id => document.getElementById(id);
         byId('iig_novel_config').classList.toggle('iig-hidden', !direct);
         byId('iig_library_shortcut_row').classList.toggle('iig-hidden', !direct || IS_MOBILE_OS);
         byId('iig_library_shortcut_row').closest('details').classList.toggle('iig-hidden', direct && IS_MOBILE_OS);
@@ -13489,7 +13380,7 @@ function bindSettingsEvents() {
         exportLogs();
     });
 
-    // Optional launcher: only reveal + wire if ST-ImageManager is present.
+    // Optional launcher, wired only when its target is installed.
     const openImBtn = document.getElementById('iig_open_image_manager');
     if (openImBtn && isImageManagerInstalled()) {
         openImBtn.classList.remove('iig-hidden');
@@ -13526,11 +13417,7 @@ function bindSettingsEvents() {
         }
     });
 
-    /**
-     * Clear refs folder: wipe every file in /iig_refs on the ST server.
-     * A successful full clear also removes persisted image paths while keeping
-     * slot names. Older unloaded chat buckets are sanitized when next opened.
-     */
+    // Delete every /iig_refs file; saved paths go too, slot names stay. Closed chats are cleaned when opened.
     bindIig(document.getElementById('iig_clear_refs_folder'), 'click', async (e) => {
         const btn = e.currentTarget;
         if (_refFolderClearInProgress) return;
@@ -13710,20 +13597,17 @@ for (const [prefix, table] of Object.entries({
     for (const [key, text] of Object.entries(table.ru)) IIG_LOCALES['ru-ru'][prefix + key] = text;
 }
 
-/** Default hairstyles for prompts, e.g. "Mira: hair down; Ace: slicked back hair". */
+/** Default hairstyles for prompts, e.g. "Isa: hair down; Ace: slicked back hair". */
 function registerHairMacro(context) {
     if (typeof context.macros?.register !== 'function') return;
     context.macros.register('ace_hair', {
         description: 'Default hairstyles of the current character descriptions.',
         returns: 'Name: hairstyle pairs separated by semicolons.',
-        handler: () => {
-            const refs = getActiveRefs();
-            return [refs.charRef, refs.userRef, ...refs.npcReferences.slice(0, 4)].map((ref, i) => {
-                const name = (ref?.name || (i === 0 ? getStCharName() : i === 1 ? getStUserName() : '')).split(',')[0].trim();
-                const hair = ref?.novelHair?.trim();
-                return name && hair ? `${name}: ${hair}` : '';
-            }).filter(Boolean).join('; ');
-        },
+        handler: () => refPeople(getActiveRefs()).map((ref, i) => {
+            const name = (ref?.name || refFallbackName(i)).split(',')[0].trim();
+            const hair = ref?.novelHair?.trim();
+            return name && hair ? `${name}: ${hair}` : '';
+        }).filter(Boolean).join('; '),
     });
     addIigDisposer(() => context.macros?.registry?.unregisterMacro?.('ace_hair'));
 }
