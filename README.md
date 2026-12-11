@@ -38,6 +38,10 @@ An image instruction can list the people in the shot in an optional `cast` field
 
 In **Prompt Library**, save styles and negative prompts separately. A new entry becomes active once saved. Pick any combination, such as a watercolor style with a negative prompt that discourages lettering. Either selection can be turned off on its own.
 
+Styles can have a preview picture. Add, replace or remove it in the style's **Edit** form; it's cropped to 5:4 and shrunk before saving. Styles with a picture are listed right after favourites. **Images for Styles** in **Library Options** turns pictures off; you can keep them stored for later or delete them all. Export and import carry text only.
+
+Thanks to [Puppy](https://github.com/PuppyWasTaken) for the style picture idea and testing, and [Arrie](https://janitorai.com/profiles/73d5b15c-95d5-405c-b65d-8ee5afa2ea18_profile-of-arriettyxo) for the folders, favourites and multi-column ideas and testing.
+
 **Require free Opus eligibility** is on by default. Each request checks your subscription before generating one normal-size image at 28 steps or fewer. V5 also requires remaining regular or already-activated extra usage. This is a preflight check, not a provider-side spending limit. Turning it off allows generation that may cost Anlas, and a hint shows the approximate Anlas per image.
 
 **Generation settings** holds **Steps** (up to 28 with Opus eligibility on, 50 with it off), **Prompt guidance** and **Sampler**. They follow the model's website defaults until you change them; **Reset to model defaults** returns to them. Medium stays at 14 steps.

@@ -192,7 +192,7 @@ async function showIigConfirm(title, text, options = {}) {
 }
 
 const MODULE_NAME = 'inline_image_gen';
-const IIG_VERSION = '3.3.0';
+const IIG_VERSION = '3.4.0';
 
 const _BUILD_SEED_DELTA = [2, 2, 0, 9, 8, 1];
 function stableBuildHash(input) {
@@ -811,8 +811,10 @@ const defaultSettings = Object.freeze({
     novelPreciseName: '',
     novelLibraryShortcut: '',
     novelStyleShortcut: '',
+    novelNewStyleShortcut: '',
     novelLibraryColumns: 2,
     novelLibraryColumnsMobile: 1,
+    novelStyleImages: true,
     novelModel: 'nai-diffusion-4-5-full',
     novelEndpoint: 'https://image.novelai.net/',
     novelToken: '',
@@ -5033,17 +5035,24 @@ function resizeBase64Image(rawBase64, options) {
     return resizeImageSource(`data:${mime};base64,${rawBase64}`, options, mime, rawBase64);
 }
 
-async function resizePortraitFile(file, signal) {
+async function resizePortraitFile(file, signal, options = {}) {
     throwIfSignalAborted(signal);
     const url = URL.createObjectURL(file);
     try {
-        return await resizeImageSource(url, { signal });
+        return await resizeImageSource(url, { signal, ...options });
     } finally {
         URL.revokeObjectURL(url);
     }
 }
 
-function resizeImageSource(src, { type = 'image/jpeg', preserve = false, signal, dim = REF_IMAGE_DIM } = {}, mime, rawBase64) {
+// JPEG has no transparency; without a fill it turns black.
+function fillJpegBackground(context, width, height) {
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, width, height);
+}
+
+/** `aspect` crops to that width/height ratio before scaling. */
+function resizeImageSource(src, { type = 'image/jpeg', preserve = false, signal, dim = REF_IMAGE_DIM, aspect = 0 } = {}, mime, rawBase64) {
     return new Promise((resolve, reject) => {
         throwIfSignalAborted(signal);
         const img = new Image();
@@ -5066,6 +5075,13 @@ function resizeImageSource(src, { type = 'image/jpeg', preserve = false, signal,
                     resolve(rawBase64);
                     return;
                 }
+                let sx = 0, sy = 0;
+                if (aspect) {
+                    if (w / h > aspect) { w = Math.max(1, Math.round(h * aspect)); sx = (img.width - w) / 2; }
+                    // Tall images keep more of the top, where faces usually are.
+                    else { h = Math.max(1, Math.round(w / aspect)); sy = (img.height - h) / 3; }
+                }
+                const sw = w, sh = h;
                 if (w > dim || h > dim) {
                     const scale = dim / Math.max(w, h);
                     w = Math.max(1, Math.round(w * scale));
@@ -5075,7 +5091,8 @@ function resizeImageSource(src, { type = 'image/jpeg', preserve = false, signal,
                 canvas.width = w;
                 canvas.height = h;
                 const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0, w, h);
+                if (type === 'image/jpeg') fillJpegBackground(ctx, w, h);
+                ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
                 const dataUrl = canvas.toDataURL(type, REF_IMAGE_QUALITY);
                 const b64 = dataUrl.split(',')[1];
                 resolve(b64);
@@ -5224,7 +5241,7 @@ async function downloadGeneratedImageData(url, signal) {
 }
 
 // Paths instead of base64 keep settings.json small.
-async function saveRefImageToFile(base64Data, label, filenameOverride = null) {
+async function saveRefImageToFile(base64Data, label, filenameOverride = null, folder = 'iig_refs') {
     const context = getContext();
     let filename;
     if (filenameOverride) {
@@ -5239,7 +5256,7 @@ async function saveRefImageToFile(base64Data, label, filenameOverride = null) {
         body: JSON.stringify({
             image: base64Data,
             format: 'jpeg',
-            ch_name: 'iig_refs',
+            ch_name: folder,
             filename: filename
         })
     }, 60000);
@@ -5266,13 +5283,13 @@ function sanitizeRefNameForFilename(name) {
 }
 
 // Destructive/reporting callers use strict mode so failure is never called empty.
-async function listIigRefsFolder({ strict = false } = {}) {
+async function listIigRefsFolder({ strict = false, folder = 'iig_refs' } = {}) {
     try {
         const context = getContext();
         const response = await fetchWithTimeout('/api/images/list', {
             method: 'POST',
             headers: context.getRequestHeaders(),
-            body: JSON.stringify({ folder: 'iig_refs' }),
+            body: JSON.stringify({ folder }),
         }, 10000);
         if (!response.ok) {
             response.iigDiscard?.();
@@ -5380,12 +5397,12 @@ async function pickUniqueRefFilename(refType, nameSlug) {
     return `iig_ref_${base}_u${suffix}`;
 }
 
-// Best-effort and limited to /iig_refs/, so character or generated images stay safe.
+// Best-effort and limited to /iig_refs/ and /iig_styles/, so character or generated images stay safe.
 async function deleteRefFileOnServer(pathOnServer) {
     if (!pathOnServer) return false;
     // Reject traversal and both POSIX and Windows path separators.
-    if (!pathOnServer.includes('/iig_refs/') || pathOnServer.includes('..') || pathOnServer.includes('\\')) {
-        iigLog('WARN', `deleteRefFileOnServer: refusing unsafe path outside iig_refs: ${pathOnServer}`);
+    if (!/\/iig_(?:refs|styles)\//.test(pathOnServer) || pathOnServer.includes('..') || pathOnServer.includes('\\')) {
+        iigLog('WARN', `deleteRefFileOnServer: refusing unsafe path: ${pathOnServer}`);
         return false;
     }
     try {
@@ -8668,7 +8685,8 @@ const IIG_UI_I18N = {
         novelRatio: 'Aspect ratio',
         libraryShortcut: 'Prompt Library shortcut', shortcutRecord: 'Record shortcut', shortcutPress: 'Press Ctrl, Alt or Cmd + a key', shortcutClear: 'Clear shortcut',
         libraryExport: 'Export styles & negatives', libraryImport: 'Import styles & negatives', libraryExported: 'Prompt Library exported.', libraryImported: 'Added {added}. Skipped {skipped} already in the library or over the limit.', libraryBadFile: 'This file is not a Prompt Library export.',
-        styleShortcut: 'Active style shortcut', libraryColumns: 'Library columns', libraryOptions: 'Library Options', libraryOptionsSubtitle: 'Columns, export and import',
+        styleShortcut: 'Active style shortcut', newStyleShortcut: 'New style shortcut', libraryColumns: 'Library columns', libraryOptions: 'Library Options', libraryOptionsSubtitle: 'Columns, images, export and import', libraryExportHint: 'Style pictures are not exported.',
+        styleImages: 'Images for Styles', styleImagesOff: 'Turn off Images for Styles?', styleImagesOffText: 'Keep the pictures stored to bring them back later, or delete all of them.', styleImagesKeep: 'Keep images stored', styleImagesDelete: 'Delete all Images for Styles', styleImagesDeleted: 'Images for Styles deleted', stylePicture: 'Preview picture',
         novelResolution: 'Resolution', novelNormal: 'Normal', novelLarge: 'Large (uses Anlas)',
         novelRotateRatio: 'Rotate aspect ratio',
         novelGeneration: 'Generation settings', novelGenerationSubtitle: 'Steps, guidance and sampler', novelSteps: 'Steps', novelScale: 'Prompt guidance', novelSampler: 'Sampler',
@@ -8872,7 +8890,8 @@ const IIG_UI_I18N = {
         novelRatio: 'Соотношение сторон',
         libraryShortcut: 'Сочетание клавиш для библиотеки промптов', shortcutRecord: 'Записать сочетание', shortcutPress: 'Нажмите Ctrl, Alt или Cmd + клавишу', shortcutClear: 'Сбросить сочетание',
         libraryExport: 'Экспорт стилей и негативов', libraryImport: 'Импорт стилей и негативов', libraryExported: 'Библиотека промптов экспортирована.', libraryImported: 'Добавлено: {added}. Пропущено: {skipped} (уже есть или превышен лимит).', libraryBadFile: 'Этот файл не является экспортом библиотеки промптов.',
-        styleShortcut: 'Сочетание клавиш для активного стиля', libraryColumns: 'Колонки библиотеки', libraryOptions: 'Настройки библиотеки', libraryOptionsSubtitle: 'Колонки, экспорт и импорт',
+        styleShortcut: 'Сочетание клавиш для активного стиля', newStyleShortcut: 'Сочетание клавиш для нового стиля', libraryColumns: 'Колонки библиотеки', libraryOptions: 'Настройки библиотеки', libraryOptionsSubtitle: 'Колонки, картинки, экспорт и импорт', libraryExportHint: 'Картинки стилей не экспортируются.',
+        styleImages: 'Картинки для стилей', styleImagesOff: 'Выключить картинки для стилей?', styleImagesOffText: 'Оставьте картинки, чтобы вернуть их позже, или удалите их все.', styleImagesKeep: 'Оставить картинки', styleImagesDelete: 'Удалить все картинки стилей', styleImagesDeleted: 'Картинки стилей удалены', stylePicture: 'Картинка-превью',
         novelResolution: 'Разрешение', novelNormal: 'Обычное', novelLarge: 'Большое (расходует Anlas)',
         novelRotateRatio: 'Чередовать соотношения сторон',
         novelGeneration: 'Настройки генерации', novelGenerationSubtitle: 'Шаги, следование промпту и сэмплер', novelSteps: 'Шаги', novelScale: 'Следование промпту', novelSampler: 'Сэмплер',
@@ -9168,15 +9187,17 @@ function createSettingsUI() {
                             <details class="iig-ref-options">
                                 <summary>
                                     <span class="iig-ref-options-title"><i class="fa-solid fa-sliders"></i> <span data-i18n="iig_ui_libraryOptions">Library Options</span></span>
-                                    <span class="iig-ref-options-subtitle" data-i18n="iig_ui_libraryOptionsSubtitle">Columns, export and import</span>
+                                    <span class="iig-ref-options-subtitle" data-i18n="iig_ui_libraryOptionsSubtitle">Columns, images, export and import</span>
                                 </summary>
                                 <div class="iig-ref-options-body">
                                     <label><span data-i18n="iig_ui_libraryColumns">Library columns</span><select id="iig_library_columns">${LIBRARY_COLUMNS.options.map(n => `<option value="${n}" ${libraryColumns(settings) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+                                    <label class="checkbox_label"><input type="checkbox" id="iig_style_images" ${settings.novelStyleImages ? 'checked' : ''}><span data-i18n="iig_ui_styleImages">Images for Styles</span></label>
                                     <div class="iig-maintenance-row">
                                         <button type="button" id="iig_library_export" class="menu_button iig-maint-btn"><i class="fa-solid fa-file-export" aria-hidden="true"></i><span data-i18n="iig_ui_libraryExport">Export styles &amp; negatives</span></button>
                                         <button type="button" id="iig_library_import" class="menu_button iig-maint-btn"><i class="fa-solid fa-file-import" aria-hidden="true"></i><span data-i18n="iig_ui_libraryImport">Import styles &amp; negatives</span></button>
                                         <input type="file" id="iig_library_import_file" accept=".json,application/json" hidden>
                                     </div>
+                                    <p class="hint" data-i18n="iig_ui_libraryExportHint">Style pictures are not exported.</p>
                                 </div>
                             </details>
                         </div>
@@ -9451,7 +9472,7 @@ function createSettingsUI() {
                         <summary><h4><i class="fa-solid fa-sliders"></i> <span data-i18n="iig_ui_generationSettings">Generation Settings</span></h4></summary>
 
                         <div id="iig_library_shortcut_row" class="iig-novel-fields iig-hidden">
-                            ${[['library', 'libraryShortcut', 'Prompt Library shortcut'], ['style', 'styleShortcut', 'Active style shortcut']].map(([id, key, label]) => `<div class="iig-novel-fields" role="group" aria-labelledby="iig_${id}_shortcut_title">
+                            ${[['library', 'libraryShortcut', 'Prompt Library shortcut'], ['style', 'styleShortcut', 'Active style shortcut'], ['new_style', 'newStyleShortcut', 'New style shortcut']].map(([id, key, label]) => `<div class="iig-novel-fields" role="group" aria-labelledby="iig_${id}_shortcut_title">
                                 <span id="iig_${id}_shortcut_title" data-i18n="iig_ui_${key}">${label}</span>
                                 <div class="iig-maintenance-row">
                                     <button type="button" id="iig_${id}_shortcut" class="menu_button iig-maint-btn" aria-pressed="false"><i class="fa-solid fa-keyboard" aria-hidden="true"></i><span></span></button>
@@ -10063,6 +10084,7 @@ async function buildPackThumbnail(file, compress = false) {
             const scale = Math.min(1, (key === 'blob' ? REF_IMAGE_DIM : PACK_THUMB_DIM) / Math.max(width, height));
             canvas.width = Math.max(1, Math.round(width * scale));
             canvas.height = Math.max(1, Math.round(height * scale));
+            fillJpegBackground(context, canvas.width, canvas.height);
             context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
             // A stalled encoder would otherwise hold the popup busy with no way out.
             const blob = await waitIig(new Promise((resolve, reject) => {
@@ -11478,6 +11500,7 @@ function renderIigCrop(file, snapshot, signal) {
                 canvas.width = Math.max(1, Math.round(width * scale));
                 canvas.height = Math.max(1, Math.round(height * scale));
                 const context = canvas.getContext('2d');
+                fillJpegBackground(context, canvas.width, canvas.height);
                 context.drawImage(image, x, y, width, height, 0, 0, canvas.width, canvas.height);
                 // Draw text in preview coordinates without scaling a text bitmap.
                 context.save();
@@ -11976,6 +11999,29 @@ const PROMPT_LIBRARY_FILE = 'iig-prompt-library';
 const LIBRARY_LIMIT = 128;
 const LIBRARY_COLUMNS = IS_MOBILE_OS ? { key: 'novelLibraryColumnsMobile', options: [1, 2] } : { key: 'novelLibraryColumns', options: [2, 3, 4] };
 const libraryColumns = s => LIBRARY_COLUMNS.options.includes(s[LIBRARY_COLUMNS.key]) ? s[LIBRARY_COLUMNS.key] : LIBRARY_COLUMNS.options[0];
+const STYLE_IMAGE_FOLDER = 'iig_styles';
+const STYLE_IMAGE_SIZE = { dim: 480, aspect: 5 / 4 };
+const styleImageUrl = entry => entry?.image?.includes(`/${STYLE_IMAGE_FOLDER}/`) ? safeMediaUrlOrNull(entry.image) : null;
+
+async function deleteStyleImages() {
+    const paths = new Set();
+    for (const entry of getSettings().novelLibrary) {
+        if (!entry.image) continue;
+        paths.add(entry.image);
+        delete entry.image;
+    }
+    saveSettings();
+    // Also sweeps files left by interrupted saves.
+    let listError = null, failed = 0;
+    try {
+        for (const name of await listIigRefsFolder({ strict: true, folder: STYLE_IMAGE_FOLDER })) paths.add(`/user/images/${STYLE_IMAGE_FOLDER}/${name}`);
+    } catch (error) { listError = error; }
+    for (const path of paths) if (!_iigDisposed && !await deleteRefFileOnServer(path)) failed++;
+    const title = sanitizeForHtml(iigT('iig_title'));
+    const problem = failed ? iigT('iig_ui_storageDeleteFailed', { count: failed }) : listError && iigT('iig_ui_storageClearFailed', { detail: iigErrorText(listError) });
+    if (problem) toastr.warning(sanitizeForHtml(problem), title, { escapeHtml: false });
+    else toastr.success(sanitizeForHtml(iigT('iig_ui_styleImagesDeleted')), title, { escapeHtml: false });
+}
 
 /** Reuses an existing folder's spelling when only the letter case differs. */
 function matchFolder(names, typed) {
@@ -12022,7 +12068,7 @@ async function importPromptLibrary(file) {
     toastr.info(sanitizeForHtml(iigT('iig_ui_libraryImported', { added, skipped })), title, { escapeHtml: false });
 }
 
-async function openNovelLibrary(field = null, slotName = null, slotHair = null, editStyle = false) {
+async function openNovelLibrary(field = null, slotName = null, slotHair = null, startStyle = '') {
     if (document.querySelector('.iig-novel-library')) return;
     const s = getSettings(), ctx = getContext();
     let scope = field && getActiveRefScope();
@@ -12108,6 +12154,52 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null, 
         }
         const name = editor.querySelector('input'), note = editor.querySelector('.iig-novel-note'), text = editor.querySelector('textarea'), hair = editor.querySelector('.iig-novel-hair');
         const folderInput = editor.querySelector('.iig-novel-folder');
+        // Cards reuse their pictures while the popup is open, so re-renders never reload them.
+        const pictures = kind === 'style' && s.novelStyleImages ? new Map() : null;
+        const hidePicture = event => { event.target.hidden = true; };
+        const pictureNode = extra => Object.assign(packNode('img', 'iig-entry-picture'), { alt: '', decoding: 'async', onerror: hidePicture, ...extra });
+        const pictureFailed = error => {
+            if (!_iigDisposed) toastr.error(sanitizeForHtml(iigT('iig_photoUploadFailed', { error: iigErrorText(error) })), sanitizeForHtml(iigT('iig_title')), { escapeHtml: false });
+        };
+        let pictureRow = null, pictureImg = null, pictureFile = null, pictureData, pictureBusy = false, pictureToken = 0;
+        if (pictures) {
+            pictureRow = packNode('div', 'iig-style-picture');
+            pictureRow.innerHTML = `<span class="iig-novel-field-label">${t('stylePicture')}</span><div class="iig-style-picture-box"><i class="fa-solid fa-image" aria-hidden="true"></i></div><div class="iig-style-picture-actions"></div><input type="file" accept="image/*" hidden>`;
+            pictureImg = pictureNode({ hidden: true });
+            pictureRow.querySelector('.iig-style-picture-box').append(pictureImg);
+            pictureFile = pictureRow.lastElementChild;
+            for (const [action, icon, label] of [['stylePictureSet', 'fa-image', 'uploadPhoto'], ['stylePictureRemove', 'fa-trash-can', 'remove']]) {
+                buttons[action] = packIconButton('', icon, iigT('iig_ui_' + label));
+                buttons[action].dataset.action = action;
+                pictureFile.previousElementSibling.append(buttons[action]);
+            }
+            pictureFile.onchange = async () => {
+                const file = pictureFile.files?.[0], token = pictureToken;
+                pictureFile.value = '';
+                if (!file) return;
+                pictureBusy = true; validate();
+                try {
+                    const data = await resizePortraitFile(file, null, STYLE_IMAGE_SIZE);
+                    if (token === pictureToken) { pictureData = data; showPicture(`data:image/jpeg;base64,${data}`); }
+                } catch (error) { pictureFailed(error); }
+                finally { pictureBusy = false; validate(); }
+            };
+            editor.lastElementChild.before(pictureRow);
+        }
+        function showPicture(src) {
+            if (src) pictureImg.src = src;
+            else pictureImg.removeAttribute('src');
+            pictureImg.hidden = !src;
+            buttons.stylePictureRemove.disabled = !src;
+        }
+        function picture(url) {
+            if (!pictures.has(url)) pictures.set(url, pictureNode({ loading: 'lazy', src: url }));
+            return pictures.get(url);
+        }
+        function dropPicture(path) {
+            pictures?.delete(styleImageUrl({ image: path }));
+            trackIigTask(deleteRefFileOnServer(path));
+        }
         let id = field ? '' : s[key], editing = null, folder = '', folderKey = null, closeOnDone = false, menu = '';
         const folders = field ? null : packNode('div', 'iig-entry-folders');
         if (folders) {
@@ -12169,7 +12261,8 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null, 
             const query = search.value.trim().toLocaleLowerCase(), cards = document.createDocumentFragment();
             const active = field ? '' : s[key];
             const entries = s.novelLibrary.filter(e => e.kind === kind && (!folder || e.folder === folder) && `${e.name} ${e.note || ''}`.toLocaleLowerCase().includes(query));
-            entries.sort((a, b) => Number(b.id === active) - Number(a.id === active) || Number(b.favourite === true) - Number(a.favourite === true));
+            entries.sort((a, b) => Number(b.id === active) - Number(a.id === active) || Number(b.favourite === true) - Number(a.favourite === true)
+                || (pictures ? Number(!!styleImageUrl(b)) - Number(!!styleImageUrl(a)) : 0));
             if (!entries.some(e => e.id === id)) id = '';
             if (!entries.some(e => e.id === menu)) menu = '';
             for (const item of entries) {
@@ -12197,6 +12290,8 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null, 
                 if (active && item.id === active) card.firstElementChild.append(mark('fa-check iig-active-mark', 'novelActive'));
                 if (field && item.note) tile.append(packNode('small', 'iig-entry-note', item.note));
                 tile.append(packNode('span','iig-entry-preview',[item.text, item.hair].filter(Boolean).join(' · ')));
+                const url = pictures && styleImageUrl(item);
+                if (url) tile.append(picture(url));
                 cards.append(tile);
             }
             grid.replaceChildren(cards);
@@ -12207,6 +12302,8 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null, 
         }
         function edit(open, entry, copy = false) {
             appearance?.clear();
+            pictureToken++; pictureBusy = false;
+            if (pictureRow) { pictureData = undefined; showPicture(open && !copy && styleImageUrl(entry)); }
             editing = copy ? null : entry;
             library.classList.toggle('is-editing', open);
             if (!field) switcher.hidden = open;
@@ -12239,6 +12336,7 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null, 
             const index = s.novelLibrary.indexOf(entry);
             if (!confirmed || index < 0 || !library.isConnected) return;
             s.novelLibrary.splice(index, 1);
+            if (entry.image) dropPicture(entry.image);
             if (!field && s[key] === entry.id) s[key] = '';
             if (id === entry.id) id = '';
             if (menu === entry.id) menu = '';
@@ -12253,7 +12351,7 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null, 
                 box.style.height = `${box.scrollHeight + borders}px`;
             }
         }
-        const validate = () => { buttons.novelSave.disabled = !(name.value.trim() && text.value.trim()); };
+        const validate = () => { buttons.novelSave.disabled = pictureBusy || !(name.value.trim() && text.value.trim()); };
         search.oninput = render; name.oninput = validate;
         text.oninput = () => { fitEntryText(); validate(); };
         if (hair) hair.oninput = fitEntryText;
@@ -12340,31 +12438,57 @@ async function openNovelLibrary(field = null, slotName = null, slotHair = null, 
             if (action === 'novelNew' || action === 'novelEdit') { edit(true, action === 'novelEdit' ? entry : null); return; }
             if (action === 'novelDuplicate' && entry && s.novelLibrary.length < LIBRARY_LIMIT) { edit(true, entry, true); return; }
             if (action === 'novelDelete' && entry) { remove(entry); return; }
+            if (action === 'stylePictureSet') { pictureFile.click(); return; }
+            if (action === 'stylePictureRemove') { pictureData = ''; showPicture(''); return; }
             if (action === 'novelCancel') { edit(false); return; }
-            if (action === 'novelSave' && name.value.trim() && text.value.trim()) {
-                const item = editing || { kind, id: packsNewId() };
-                if (!editing && s.novelLibrary.length >= LIBRARY_LIMIT) return;
-                Object.assign(item, {name: name.value.trim(), text: text.value.trim()});
-                if (note) item.note = note.value.trim();
-                if (folderInput) {
-                    const typed = folderInput.value.trim();
-                    if (typed) item.folder = matchFolder(folderNames(item), typed);
-                    else delete item.folder;
-                    if (folder && item.folder !== folder) folder = item.folder || '';
-                }
-                if (hair) item.hair = hair.value.trim();
-                if (!editing) {
-                    s.novelLibrary.push(item);
-                    if (!field) s[key] = item.id;
-                }
-                id = item.id; search.value = ''; edit(false);
-            } else return;
-            saveSettings();
+            if (action === 'novelSave' && name.value.trim() && text.value.trim()) save();
         };
+        async function save() {
+            if (!editing && s.novelLibrary.length >= LIBRARY_LIMIT) return;
+            const values = { name: name.value.trim(), text: text.value.trim() };
+            const previous = editing?.image || '';
+            let image = previous;
+            if (pictureData !== undefined) {
+                image = '';
+                if (pictureData) {
+                    const token = pictureToken;
+                    pictureBusy = true; validate();
+                    try {
+                        image = await saveRefImageToFile(pictureData, 'style', null, STYLE_IMAGE_FOLDER);
+                    } catch (error) {
+                        if (token === pictureToken) pictureFailed(error);
+                        return;
+                    } finally {
+                        if (token === pictureToken) { pictureBusy = false; validate(); }
+                    }
+                    // Cancelled or closed mid-upload: the file has no owner.
+                    if (token !== pictureToken || !library.isConnected) { dropPicture(image); return; }
+                }
+            }
+            const item = editing || { kind, id: packsNewId() };
+            Object.assign(item, values);
+            if (note) item.note = note.value.trim();
+            if (folderInput) {
+                const typed = folderInput.value.trim();
+                if (typed) item.folder = matchFolder(folderNames(item), typed);
+                else delete item.folder;
+                if (folder && item.folder !== folder) folder = item.folder || '';
+            }
+            if (hair) item.hair = hair.value.trim();
+            if (image) item.image = image;
+            else delete item.image;
+            if (previous && previous !== image) dropPicture(previous);
+            if (!editing) {
+                s.novelLibrary.push(item);
+                if (!field) s[key] = item.id;
+            }
+            id = item.id; search.value = ''; edit(false);
+            saveSettings();
+        }
         render();
-        if (editStyle && kind === 'style' && selected()) {
+        if (kind === 'style' && (startStyle === 'new' ? s.novelLibrary.length < LIBRARY_LIMIT : startStyle && selected())) {
             closeOnDone = true;
-            startEditing = () => edit(true, selected());
+            startEditing = () => edit(true, startStyle === 'edit' ? selected() : null);
         }
         return root;
     }
@@ -12629,7 +12753,7 @@ function bindSettingsEvents() {
     const settings = getSettings();
     const byId = id => document.getElementById(id);
     bindIig(document.querySelector('.iig-settings'), 'keydown', preserveNativeButtonActivation);
-    const shortcuts = [['iig_library_shortcut', 'novelLibraryShortcut'], ['iig_style_shortcut', 'novelStyleShortcut']]
+    const shortcuts = [['iig_library_shortcut', 'novelLibraryShortcut'], ['iig_style_shortcut', 'novelStyleShortcut'], ['iig_new_style_shortcut', 'novelNewStyleShortcut']]
         .map(([id, key]) => ({ recorder: document.getElementById(id), clear: document.getElementById(`${id}_clear`), key }));
     let recording = '';
     const showChords = () => {
@@ -12655,6 +12779,23 @@ function bindSettingsEvents() {
         bindIig(clear, 'click', () => { settings[key] = ''; saveSettings(); showChords(); recorder.focus(); });
     }
     bindIig(document.getElementById('iig_library_columns'), 'change', event => { settings[LIBRARY_COLUMNS.key] = Number(event.target.value); saveSettings(); });
+    bindIig(document.getElementById('iig_style_images'), 'change', async event => {
+        const box = event.target;
+        if (box.checked) { settings.novelStyleImages = true; saveSettings(); return; }
+        const ctx = getContext();
+        box.disabled = true;
+        try {
+            const result = await showIigPopup(new ctx.Popup(
+                `<h3>${sanitizeForHtml(iigT('iig_ui_styleImagesOff'))}</h3><p class="iig-entry-confirm">${sanitizeForHtml(iigT('iig_ui_styleImagesOffText'))}</p>`,
+                ctx.POPUP_TYPE.CONFIRM, '',
+                { okButton: iigT('iig_ui_styleImagesKeep'), cancelButton: iigT('iig_ui_novelCancel'), customButtons: [{ text: iigT('iig_ui_styleImagesDelete'), result: ctx.POPUP_RESULT.CUSTOM1, classes: ['redWarningBG'] }] },
+            ));
+            if (result !== ctx.POPUP_RESULT.AFFIRMATIVE && result !== ctx.POPUP_RESULT.CUSTOM1) { box.checked = true; return; }
+            settings.novelStyleImages = false;
+            saveSettings();
+            if (result === ctx.POPUP_RESULT.CUSTOM1) await deleteStyleImages();
+        } finally { box.disabled = false; }
+    });
 
     const syncNovelOptions = () => {
         const { steps, scale, sampler } = novelSampling(settings);
@@ -13772,10 +13913,10 @@ function cleanupIig() {
             const chord = libraryShortcutChord(event);
             if (!chord || event.defaultPrevented || event.target.closest?.('#iig_library_shortcut_row') || (event.target.id !== 'send_textarea' && event.target.closest?.('input,textarea,select,[contenteditable="true"]'))) return;
             const settings = getSettings();
-            const editStyle = settings.novelStyleShortcut === chord;
-            if (!settings.enabled || settings.apiType !== 'novelai' || (!editStyle && settings.novelLibraryShortcut !== chord) || document.querySelector('dialog[open]')) return;
+            const startStyle = settings.novelStyleShortcut === chord ? 'edit' : settings.novelNewStyleShortcut === chord ? 'new' : '';
+            if (!settings.enabled || settings.apiType !== 'novelai' || (!startStyle && settings.novelLibraryShortcut !== chord) || document.querySelector('dialog[open]')) return;
             event.preventDefault(); event.stopImmediatePropagation();
-            return openNovelLibrary(null, null, null, editStyle);
+            return openNovelLibrary(null, null, null, startStyle);
         }, true);
         listenIig(document, 'click', _closeModelPickersOnDocumentClick);
         createSettingsUI();

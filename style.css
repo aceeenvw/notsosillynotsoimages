@@ -2776,6 +2776,13 @@ button.iig-regenerate-btn {
     .iig-description-library .iig-novel-editor .iig-novel-text-fields textarea.text_pole { min-height: calc(6 * 1.45em + 18px); }
 }
 .iig-prompt-library .iig-entry-preview { border-top: 1px solid var(--iig-packs-border); padding-top: 5px; }
+.iig-entry-picture, .iig-style-picture-box { aspect-ratio: 5 / 4; border-radius: 6px; background: var(--iig-packs-surface-soft); }
+.iig-entry-picture { width: 100%; object-fit: cover; }
+.iig-style-picture { display: grid; justify-items: center; gap: 6px; }
+.iig-style-picture-box { display: grid; place-items: center; width: min(16rem, 100%); overflow: hidden; border: 1px solid var(--iig-packs-border); }
+.iig-style-picture-box > * { grid-area: 1 / 1; }
+.iig-style-picture-box > i { font-size: 1.4em; opacity: .35; }
+.iig-style-picture-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 @media (min-width: 42rem) {
     .iig-prompt-library:not(.iig-description-library, .is-editing) {
         display: grid;
@@ -2873,7 +2880,7 @@ button.iig-regenerate-btn {
     gap: 8px;
     padding-top: 2px;
 }
-.iig-novel-editor-actions .menu_button, .iig-appearance-panel .menu_button {
+.iig-novel-editor-actions .menu_button, :is(.iig-appearance-panel, .iig-style-picture) .menu_button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2885,7 +2892,7 @@ button.iig-regenerate-btn {
     border-radius: 999px;
     font-size: 0.86em;
 }
-.iig-appearance-panel .menu_button {
+:is(.iig-appearance-panel, .iig-style-picture) .menu_button {
     max-width: 100%;
     border: 1px solid var(--iig-packs-border);
     background: var(--iig-packs-surface);
@@ -2893,19 +2900,19 @@ button.iig-regenerate-btn {
     line-height: 1.25;
     overflow-wrap: anywhere;
 }
-.iig-appearance-panel .menu_button > i { color: var(--iig-packs-accent); }
-.iig-appearance-panel .menu_button:focus-visible { outline: 2px solid var(--iig-packs-accent); outline-offset: 2px; }
+:is(.iig-appearance-panel, .iig-style-picture) .menu_button > i { color: var(--iig-packs-accent); }
+:is(.iig-appearance-panel, .iig-style-picture) .menu_button:focus-visible { outline: 2px solid var(--iig-packs-accent); outline-offset: 2px; }
 @media (hover: hover) {
-    .iig-appearance-panel .menu_button:enabled:hover { border-color: var(--iig-packs-accent); }
+    :is(.iig-appearance-panel, .iig-style-picture) .menu_button:enabled:hover { border-color: var(--iig-packs-accent); }
 }
 @media (pointer: coarse) {
-    .iig-appearance-panel .menu_button { min-height: 44px; }
+    :is(.iig-appearance-panel, .iig-style-picture) .menu_button { min-height: 44px; }
 }
 .iig-novel-editor-actions [data-action="novelSave"]:enabled, .iig-appearance-panel .iig-appearance-primary:enabled, .iig-portrait-head .menu_button:enabled {
     border-color: var(--iig-packs-accent);
     background: color-mix(in srgb, var(--iig-packs-accent) 16%, var(--iig-packs-surface));
 }
-.iig-novel-editor-actions [data-action="novelSave"]:disabled, .iig-appearance-panel .menu_button:disabled {
+.iig-novel-editor-actions [data-action="novelSave"]:disabled, :is(.iig-appearance-panel, .iig-style-picture) .menu_button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
 }
