@@ -2776,13 +2776,11 @@ button.iig-regenerate-btn {
     .iig-description-library .iig-novel-editor .iig-novel-text-fields textarea.text_pole { min-height: calc(6 * 1.45em + 18px); }
 }
 .iig-prompt-library .iig-entry-preview { border-top: 1px solid var(--iig-packs-border); padding-top: 5px; }
-.iig-entry-picture, .iig-style-picture-box { aspect-ratio: 5 / 4; border-radius: 6px; background: var(--iig-packs-surface-soft); }
-.iig-entry-picture { width: 100%; object-fit: cover; }
-.iig-style-picture { display: grid; justify-items: center; gap: 6px; }
-.iig-style-picture-box { display: grid; place-items: center; width: min(16rem, 100%); overflow: hidden; border: 1px solid var(--iig-packs-border); }
-.iig-style-picture-box > * { grid-area: 1 / 1; }
-.iig-style-picture-box > i { font-size: 1.4em; opacity: .35; }
-.iig-style-picture-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.iig-entry-picture { width: 100%; aspect-ratio: 5 / 4; object-fit: cover; border-radius: 6px; background: var(--iig-packs-surface-soft); }
+.iig-style-picture { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.iig-style-picture:has(> img) { flex-direction: column; }
+.iig-style-picture > img { width: min(16rem, 100%); border: 1px solid var(--iig-packs-border); }
+.iig-style-picture-actions { display: flex; max-width: 100%; flex-wrap: wrap; justify-content: center; gap: 6px; }
 @media (min-width: 42rem) {
     .iig-prompt-library:not(.iig-description-library, .is-editing) {
         display: grid;
@@ -2822,15 +2820,14 @@ button.iig-regenerate-btn {
     .iig-appearance-panel :is(input, select, textarea) { font-size: 16px; }
 }
 .iig-novel-editor-head {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
     padding-bottom: 9px;
     border-bottom: 1px solid color-mix(in srgb, var(--iig-packs-border) 68%, transparent);
 }
-.iig-novel-editor-title { font-size: 1.02em; font-weight: 700; letter-spacing: 0.01em; }
+.iig-novel-editor-title { text-align: start; overflow-wrap: anywhere; font-size: 1.02em; font-weight: 700; letter-spacing: 0.01em; }
 .iig-novel-editor-badge {
     display: inline-flex;
     align-items: center;
@@ -2873,11 +2870,8 @@ button.iig-regenerate-btn {
     outline-offset: 1px;
 }
 .iig-novel-editor-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
+    display: grid;
+    justify-items: center;
     padding-top: 2px;
 }
 .iig-novel-editor-actions .menu_button, :is(.iig-appearance-panel, .iig-style-picture) .menu_button {
@@ -2906,13 +2900,14 @@ button.iig-regenerate-btn {
     :is(.iig-appearance-panel, .iig-style-picture) .menu_button:enabled:hover { border-color: var(--iig-packs-accent); }
 }
 @media (pointer: coarse) {
-    :is(.iig-appearance-panel, .iig-style-picture) .menu_button { min-height: 44px; }
+    .iig-novel-editor-head .menu_button { min-width: 44px; min-height: 44px; }
+    :is(.iig-novel-editor-actions, .iig-appearance-panel, .iig-style-picture) .menu_button { min-height: 44px; }
 }
 .iig-novel-editor-actions [data-action="novelSave"]:enabled, .iig-appearance-panel .iig-appearance-primary:enabled, .iig-portrait-head .menu_button:enabled {
     border-color: var(--iig-packs-accent);
     background: color-mix(in srgb, var(--iig-packs-accent) 16%, var(--iig-packs-surface));
 }
-.iig-novel-editor-actions [data-action="novelSave"]:disabled, :is(.iig-appearance-panel, .iig-style-picture) .menu_button:disabled {
+.iig-novel-editor-actions [data-action="novelSave"]:disabled, .iig-appearance-panel .menu_button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
 }
@@ -2980,11 +2975,6 @@ button.iig-regenerate-btn {
 
     .iig-refs {
         padding: 10px;
-    }
-
-    .iig-novel-editor-actions .menu_button {
-        flex: 1 1 0;
-        min-height: 40px;
     }
 }
 
